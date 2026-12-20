@@ -45,3 +45,8 @@ details + details { border-top: var(--line) solid var(--stroke); }
 #redacted-lines { max-height: 50vh; overflow-y: auto; margin-block: var(--s4); padding-inline: var(--s1); }
 #redacted-lines label { display: block; color: var(--secondary); font-size: var(--small); padding-top: var(--s3); }
 #redacted-lines textarea { color: var(--ink); }
+#assistant input[type=number] { width: 7rem; }
+#answer-text, #dialogue { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+#answer-text, #dialogue:not(:empty) { max-height: 50vh; overflow-y: auto; margin-block: var(--s4); background: var(--canvas); border-radius: var(--radius); padding: var(--s4); }
+#dialogue strong { color: var(--accent); }
+#dialogue p { margin-block: var(--s2) var(--s4); }

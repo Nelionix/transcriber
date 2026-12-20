@@ -636,7 +636,7 @@ function pollJob(jobId) {
       setState(state.file ? "ready" : "idle");
       pollHealth();
       updateQueue("Отменено");
-      setStatus("Обработка отменена. Очередь приостановлена.");
+      setStatus(batch.length ? "Обработка отменена. Очередь приостановлена." : "Обработка отменена");
       return;
     }
     if (job.status === "done") {

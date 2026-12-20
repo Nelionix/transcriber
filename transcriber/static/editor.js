@@ -31,6 +31,7 @@ function lines(markdown, times = state.result.timestamps) {
 
 function documentChanged() {
   const doc = state.result;
+  resetAssistant();
   resetReview();
   doc.changed = doc.unsaved = state.dirty = true;
   doc.text = lines(false).join("\n\n");
@@ -147,6 +148,8 @@ function initEditor(doc) {
   editing = false;
   doc.names ||= {};
   initComparison(doc);
+  resetAssistant();
+  ui.assistant.open = false;
   resetReview();
   ui["mask-rules"].value = "";
   ui.privacy.open = false;

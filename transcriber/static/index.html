@@ -14,6 +14,7 @@
   <script defer src="/static/library.js"></script>
   <script defer src="/static/compare.js"></script>
   <script defer src="/static/privacy.js"></script>
+  <script defer src="/static/assistant.js"></script>
 </head>
 <body data-state="idle">
   <header>
@@ -193,6 +194,43 @@
               <button id="retry-asr">Распознать и сравнить</button>
             </div>
             <p class="hint" id="comparison" role="status"></p>
+          </details>
+          <details id="assistant">
+            <summary>Локальный AI-ассистент</summary>
+            <p class="hint">Текст реплик с таймкодами поступит в выбранный API на компьютере с Transcriber. Убедитесь, что модель работает локально. Проверьте ответ по записи.</p>
+            <div class="tools">
+              <label>Сервер <select id="provider"><option value="ollama">Ollama</option><option value="lmstudio">LM Studio</option><option value="openai">OpenAI-совместимый</option></select></label>
+              <label>Порт <input id="ai-port" type="number" min="1" max="65535" value="11434"></label>
+              <label>Контекст <input id="context" type="number" min="2048" max="262144" value="8192"></label>
+            </div>
+            <div class="tools">
+              <label>Модель <input id="llm" list="llms" maxlength="256" placeholder="Имя модели" autocomplete="off"></label>
+              <datalist id="llms"></datalist>
+              <button id="list-llms">Найти модели</button>
+              <select id="task" aria-label="Задача">
+                <option value="brief">Краткое резюме</option><option value="detailed">Подробное резюме</option>
+                <option value="minutes">Протокол встречи</option><option value="tasks">Задачи, исполнители и сроки</option>
+                <option value="decisions">Решения</option><option value="quotes">Цитаты с таймкодами</option>
+                <option value="chapters">Главы</option><option value="chat">Чат по записи</option>
+                <option value="custom">Свой шаблон</option>
+              </select>
+            </div>
+            <div id="templates" class="tools" hidden>
+              <select id="saved-templates" aria-label="Шаблоны"></select>
+              <input id="template-name" placeholder="Название шаблона" maxlength="80" aria-label="Название шаблона">
+              <button id="save-template">Сохранить шаблон</button><button id="delete-template">Удалить</button>
+            </div>
+            <div id="dialogue"></div>
+            <textarea id="prompt" hidden rows="3" maxlength="8000" aria-label="Вопрос или инструкция"></textarea>
+            <div class="tools">
+              <button class="primary" id="generate">Выполнить</button>
+              <button id="clear-dialogue" hidden>Очистить чат</button>
+              <span class="hint" id="ai-status" role="status"></span>
+            </div>
+            <section id="answer" hidden><div id="answer-text"></div>
+              <div class="tools"><button id="copy-answer">Копировать ответ</button>
+              <button id="download-answer">Скачать .md</button></div>
+            </section>
           </details>
           <details id="privacy">
             <summary>Обезличивание</summary>

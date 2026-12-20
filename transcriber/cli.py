@@ -14,6 +14,7 @@ import time
 from collections.abc import Sequence
 
 from . import __version__, catalog
+from .assistant import PORTS, TASKS
 from .config import Settings
 from .documents import FORMATS, Document
 from .engine import Engine
@@ -123,6 +124,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Разрешить перезапись существующих файлов результата",
     )
+    ai = subparsers.add_parser("ai", help="Задать вопрос локальной LLM по расшифровке")
+    ai.add_argument("input", type=pathlib.Path, nargs="?", help="Документ TXT или Markdown в UTF-8")
+    ai.add_argument("--provider", choices=PORTS)
+    ai.add_argument("--model", help="Имя локальной LLM")
+    ai.add_argument("--port", type=_port_number)
+    ai.add_argument("--context", type=_positive_int, help="Размер контекста в токенах")
+    ai.add_argument("--list-models", action="store_true")
+    ai.add_argument("--task", choices=TASKS, default="brief")
+    instruction = ai.add_mutually_exclusive_group()
+    instruction.add_argument("--ask", help="Вопрос по тексту")
+    instruction.add_argument("--prompt", help="Своя инструкция")
+    instruction.add_argument("--template", type=pathlib.Path, help="Шаблон инструкции в UTF-8")
+    ai.add_argument("-o", "--output", type=pathlib.Path, help="Сохранить ответ в новый файл")
     bench = subparsers.add_parser("benchmark", help="Сравнить установленные модели")
     bench.add_argument("input", type=pathlib.Path)
     bench.add_argument("--model", action="append", required=True, metavar="ID:PRECISION")
@@ -193,10 +207,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv_list = list(sys.argv[1:] if argv is None else argv)
     if not argv_list:
         argv_list = ["serve"]
-    if argv_list[0] not in ("files", "benchmark", "serve", "models", "-h", "--help", "--version"):
+    if argv_list[0] not in (
+        "files",
+        "ai",
+        "benchmark",
+        "serve",
+        "models",
+        "-h",
+        "--help",
+        "--version",
+    ):
         argv_list = ["files", *argv_list]
     parser = build_parser()
     args = parser.parse_args(argv_list)
+    if args.command == "ai":
+        return _cmd_ai(args)
     if args.command == "benchmark":
         from .benchmark import Trial, run
 
@@ -320,6 +345,51 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         logger.error("Не удалось запустить сервер: %s", exc)
         return _EXIT_FAILED
     return _EXIT_OK
+
+
+def _cmd_ai(args: argparse.Namespace) -> int:
+    from .assistant import Connection, Query, available, generate, remembered
+
+    root = Settings().models_dir
+    last = remembered(root)
+    provider = args.provider or last.provider
+    same = provider == last.provider and (not args.port or args.port == last.port)
+    try:
+        cfg = Connection(
+            provider=provider,
+            port=args.port or (last.port if same else PORTS[provider]),
+            model=args.model or (last.model if same else ""),
+            context=args.context or (last.context if same else 8192),
+        )
+        if args.list_models:
+            print("\n".join(available(cfg)))
+            return _EXIT_OK
+        if not args.input:
+            raise ValueError("Укажите файл расшифровки или --list-models")
+        if args.output and args.output.exists():
+            raise ValueError(f"Файл уже существует: {args.output}")
+        prompt = args.ask or args.prompt or ""
+        if args.template:
+            with args.template.open(encoding="utf-8-sig") as template:
+                prompt = template.read(8001)
+        task = "chat" if args.ask else "custom" if args.template or args.prompt else args.task
+        with args.input.open(encoding="utf-8-sig") as source:
+            text = source.read(2_000_001)
+        query = Query(connection=cfg, task=task, text=text, prompt=prompt)
+        result = generate(query, root)
+        if args.output:
+            save_document(args.output, result["answer"] + "\n")
+        else:
+            print(result["answer"])
+        return _EXIT_OK
+    except (OSError, ValueError) as exc:
+        from pydantic import ValidationError
+
+        logger.error(
+            "Ошибка ассистента: %s",
+            "Проверьте параметры и размер текста." if isinstance(exc, ValidationError) else exc,
+        )
+        return 1
 
 
 def _cmd_files(args: argparse.Namespace) -> int:

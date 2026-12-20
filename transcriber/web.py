@@ -325,6 +325,43 @@ def create_app(
             return JSONResponse({"error": "Дождитесь окончания текущей операции"}, status_code=409)
         return JSONResponse({"id": model, "precision": precision}, status_code=202)
 
+    ai_gate = threading.Lock()
+
+    @app.get("/api/ai/settings")
+    def ai_settings() -> dict[str, typing.Any]:
+        from .assistant import remembered
+
+        return remembered(settings.models_dir).model_dump()
+
+    @app.post("/api/ai/{action}")
+    async def local_ai(action: str, request: fastapi.Request) -> fastapi.Response:
+        from .assistant import Connection, Query, available, generate
+
+        if action not in ("models", "generate"):
+            raise fastapi.HTTPException(404, "Неизвестная операция")
+        if not ai_gate.acquire(blocking=False):
+            raise fastapi.HTTPException(409, "Дождитесь ответа ассистента")
+        try:
+            body = await _json_body(request)
+            try:
+                payload = (
+                    Connection.model_validate_json(body)
+                    if action == "models"
+                    else Query.model_validate_json(body)
+                )
+            except ValueError as exc:
+                raise fastapi.HTTPException(
+                    400, "Проверьте порт, модель, текст и размер контекста"
+                ) from exc
+            try:
+                if isinstance(payload, Connection):
+                    return JSONResponse(await asyncio.to_thread(available, payload))
+                return JSONResponse(await asyncio.to_thread(generate, payload, settings.models_dir))
+            except ValueError as exc:
+                raise fastapi.HTTPException(400, str(exc)) from exc
+        finally:
+            ai_gate.release()
+
     @app.post("/api/benchmark")
     async def benchmark(request: fastapi.Request) -> fastapi.Response:
         from .benchmark import Trial, run
