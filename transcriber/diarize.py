@@ -1,0 +1,314 @@
+"""Разделение говорящих: модели sherpa-onnx и назначение меток.
+
+Модуль скачивает и кеширует веса (сегментация pyannote 3.0 и эмбеддинги
+CAM++), выполняет разделение говорящих и раздает номера говорящих отрезкам
+распознавания.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import logging
+import os
+import pathlib
+import shutil
+import tarfile
+import tempfile
+import threading
+import urllib.request
+from bisect import bisect_left, bisect_right
+from itertools import accumulate
+from typing import Any
+
+import numpy as np
+
+from .config import Settings
+from .paragraphs import Segment, Word
+
+logger = logging.getLogger("transcriber")
+
+# Контрольные суммы весов из релизов sherpa-onnx.
+_SEGMENTATION_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+    "speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+)
+_SEGMENTATION_MEMBER = "sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
+_SEGMENTATION_SHA256 = "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"
+_EMBEDDING_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+    "speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+)
+# Метка пишется латиницей как есть (пользовательский агент для скачивания весов).
+_USER_AGENT = "transcriber-local/1.2"
+_EMBEDDING_SHA256 = "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
+
+
+class DiarizationError(RuntimeError):
+    """Ошибка разделения говорящих (сообщения — по-русски, для пользователя)."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SpeakerTurn:
+    """Реплика одного говорящего: границы в секундах, номер с 1."""
+
+    start: float
+    end: float
+    speaker: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Diarization:
+    """Результат разделения говорящих; source — «model» или «channels»."""
+
+    turns: tuple[SpeakerTurn, ...]
+    num_speakers: int
+    source: str
+
+
+def _sha256_of(path: pathlib.Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _download_to(url: str, target: pathlib.Path) -> None:
+    """Download only to a private staging directory."""
+    request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, target.open("xb") as handle:
+            while chunk := response.read(1024 * 1024):
+                if handle.tell() + len(chunk) > 64 * 1024**2:
+                    raise ValueError("Слишком большой файл модели")
+                handle.write(chunk)
+    except Exception as exc:
+        raise DiarizationError(f"Не удалось скачать модель разделения говорящих: {exc}") from exc
+
+
+def _verify_hash(path: pathlib.Path, expected: str, name: str) -> None:
+    actual = _sha256_of(path)
+    if actual != expected:
+        path.unlink(missing_ok=True)
+        msg = (
+            f"Проверка целостности модели не пройдена ({name}): "
+            f"ожидался SHA-256 {expected}, получен {actual}"
+        )
+        raise DiarizationError(msg)
+
+
+def ensure_models(settings: Settings) -> tuple[pathlib.Path, pathlib.Path]:
+    """Вернуть пути к весам, при необходимости скачать и проверить их.
+
+    Сегментация приходит архивом: из него извлекается model.onnx и
+    проверяется хеш исходного файла. Официальный релиз CAM++ уже содержит
+    нужные метки sherpa-onnx — правка метаданных не требуется.
+    """
+    directory = pathlib.Path(settings.diarization_dir)
+    seg_path = directory / "segmentation.onnx"
+    emb_path = directory / "embedding.onnx"
+    for path, digest in ((seg_path, _SEGMENTATION_SHA256), (emb_path, _EMBEDDING_SHA256)):
+        if path.is_file() and _sha256_of(path) != digest:
+            raise DiarizationError(f"Файл модели поврежден: {path}. Удалите его и повторите.")
+    if seg_path.is_file() and emb_path.is_file():
+        return seg_path, emb_path
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        msg = f"Не удалось создать папку моделей разделения говорящих: {exc}"
+        raise DiarizationError(msg) from exc
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".download-") as tmp:
+        if not seg_path.is_file():
+            archive = pathlib.Path(tmp) / "segmentation.tar.bz2"
+            staged = pathlib.Path(tmp) / seg_path.name
+            _download_to(_SEGMENTATION_URL, archive)
+            try:
+                with tarfile.open(archive, "r:bz2") as tar:
+                    info = tar.getmember(_SEGMENTATION_MEMBER)
+                    if not info.isfile() or info.size > 64 * 1024**2:
+                        raise ValueError("Неверный файл сегментации")
+                    member = tar.extractfile(info)
+                    if member is None:
+                        raise ValueError("Нет модели сегментации")
+                    with member, staged.open("xb") as out:
+                        shutil.copyfileobj(member, out)
+            except Exception as exc:
+                raise DiarizationError(f"Не удалось распаковать модель сегментации: {exc}") from exc
+            _verify_hash(staged, _SEGMENTATION_SHA256, "сегментация")
+            os.replace(staged, seg_path)
+        if not emb_path.is_file():
+            staged = pathlib.Path(tmp) / emb_path.name
+            _download_to(_EMBEDDING_URL, staged)
+            _verify_hash(staged, _EMBEDDING_SHA256, "эмбеддинги")
+            os.replace(staged, emb_path)
+    return seg_path, emb_path
+
+
+_DIARIZER_CACHE: dict[tuple[str, int | None], Any] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+@dataclasses.dataclass(slots=True)
+class _LoadedDiarizer:
+    """Разделитель говорящих и его конфигурация (изменяемая перед прогоном)."""
+
+    impl: Any
+    config: Any
+
+
+def load_diarizer(settings: Settings) -> _LoadedDiarizer:
+    """Загрузить (и закешировать) разделитель говорящих sherpa-onnx."""
+    seg_path, emb_path = ensure_models(settings)
+    key = (str(seg_path.parent), settings.threads)
+    with _CACHE_LOCK:
+        cached: _LoadedDiarizer | None = _DIARIZER_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        import sherpa_onnx
+
+        threads = settings.threads if settings.threads is not None else 4
+        config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+            segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+                pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
+                    model=str(seg_path)
+                )
+            ),
+            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+                str(emb_path), num_threads=threads
+            ),
+            clustering=sherpa_onnx.FastClusteringConfig(
+                num_clusters=-1, threshold=settings.diarization_threshold
+            ),
+            min_duration_on=0.3,
+            min_duration_off=0.5,
+        )
+        diarizer = _LoadedDiarizer(
+            impl=sherpa_onnx.OfflineSpeakerDiarization(config), config=config
+        )
+    except Exception as exc:
+        msg = f"Не удалось загрузить модели разделения говорящих: {exc}"
+        raise DiarizationError(msg) from exc
+    with _CACHE_LOCK:
+        _DIARIZER_CACHE[key] = diarizer
+    return diarizer
+
+
+def run_diarization(
+    diarizer: Any, waveform: np.ndarray, *, num_speakers: int | None, threshold: float
+) -> Diarization:
+    """Выполнить разделение говорящих над волной 16 кГц float32.
+
+    num_speakers=None — число говорящих определяется автоматически
+    с заданным порогом кластеризации threshold.
+    """
+    # Число говорящих и порог задаются перед каждым прогоном: конфигурация
+    # передается в реализацию через set_config (объект C++ без полей Python).
+    clustering = diarizer.config.clustering
+    clustering.num_clusters = num_speakers if num_speakers else -1
+    clustering.threshold = threshold
+    diarizer.impl.set_config(diarizer.config)
+    try:
+        # Give the final embedding window trailing silence. Never report padding as speech.
+        padded = np.pad(np.asarray(waveform, dtype=np.float32), (0, 2 * 16000))
+        result = diarizer.impl.process(padded)
+    except Exception as exc:
+        msg = f"Ошибка разделения говорящих: {exc}"
+        raise DiarizationError(msg) from exc
+    duration = len(waveform) / 16000
+    ids: dict[int, int] = {}
+    turns = tuple(
+        SpeakerTurn(
+            max(0.0, seg.start), min(seg.end, duration), ids.setdefault(seg.speaker, len(ids) + 1)
+        )
+        for seg in result.sort_by_start_time()
+        if min(seg.end, duration) > max(0.0, seg.start)
+    )
+    return Diarization(turns=turns, num_speakers=len(ids), source="model")
+
+
+class _Timeline:
+    def __init__(self, turns: tuple[SpeakerTurn, ...]):
+        self.turns = sorted(turns, key=lambda turn: turn.start)
+        self.starts = [turn.start for turn in self.turns]
+        self.by_end = sorted(self.turns, key=lambda turn: turn.end)
+        self.end_times = [turn.end for turn in self.by_end]
+        self.ends = list(accumulate((turn.end for turn in self.turns), max))
+
+    def speaker(self, span: Segment | Word) -> int | None:
+        lo = bisect_right(self.ends, span.start)
+        hi = bisect_left(self.starts, span.end)
+        weights: dict[int, float] = {}
+        for turn in self.turns[lo:hi]:
+            overlap = min(turn.end, span.end) - max(turn.start, span.start)
+            if overlap > 0:
+                weights[turn.speaker] = weights.get(turn.speaker, 0) + overlap
+        if not weights:
+            # Search both sides of a gap. Prefer the earlier turn on equal distances.
+            left = bisect_right(self.end_times, span.start)
+            candidates = self.by_end[max(0, left - 1) : left] + self.turns[hi : hi + 1]
+            nearest = min(
+                candidates or self.turns,
+                key=lambda t: max(t.start - span.end, span.start - t.end, 0),
+            )
+            return nearest.speaker
+        if len(weights) > 1:
+            if isinstance(span, Segment):
+                return None  # No word timings, do not invent a speaker change.
+            if max(weights.values()) <= 0.6 * sum(weights.values()):
+                return None
+        return max(weights, key=lambda k: weights[k])
+
+
+def assign_speakers(segments: list[Segment], diarization: Diarization) -> list[Segment]:
+    """Keep every word exactly once. Split at actual word boundaries."""
+    if not diarization.turns:
+        return list(segments)
+    timeline = _Timeline(diarization.turns)
+    result: list[Segment] = []
+    for seg in segments:
+        if not seg.words:
+            result.append(dataclasses.replace(seg, speaker=timeline.speaker(seg)))
+            continue
+        first = 0
+        start = seg.start
+        speaker = timeline.speaker(seg.words[0])
+        for i in range(1, len(seg.words) + 1):
+            last = i == len(seg.words)
+            next_speaker = None if last else timeline.speaker(seg.words[i])
+            if not last and next_speaker == speaker:
+                continue
+            stop = seg.end if last else seg.words[i].start
+            group = seg.words[first:i]
+            result.append(Segment(start, stop, " ".join(w.text for w in group), speaker, group))
+            start, first, speaker = stop, i, next_speaker
+    return result
+
+
+def assign_speakers_by_channels(
+    segments: list[Segment], stereo_waveform: np.ndarray, sample_rate: int = 16000
+) -> list[Segment]:
+    """Назначить говорящих по каналам стереозаписи (1 + номер канала)."""
+    from .audio import channel_energy
+
+    result: list[Segment] = []
+    for seg in segments:
+        energies = channel_energy(stereo_waveform, seg.start, seg.end, sample_rate)
+        speaker = int(np.argmax(energies)) + 1
+        result.append(Segment(start=seg.start, end=seg.end, text=seg.text, speaker=speaker))
+    return result
+
+
+def speaker_shares(segments: list[Segment], num_speakers: int) -> dict[int, float]:
+    """Доля времени речи каждого говорящего в процентах (целые)."""
+    total = sum(max(0.0, seg.end - seg.start) for seg in segments)
+    if total <= 0:
+        return {speaker: 0.0 for speaker in range(1, num_speakers + 1)}
+    if num_speakers == 1:
+        return {1: 100.0}
+    per_speaker = {speaker: 0.0 for speaker in range(1, num_speakers + 1)}
+    for seg in segments:
+        if seg.speaker is not None and seg.speaker in per_speaker:
+            per_speaker[seg.speaker] += max(0.0, seg.end - seg.start)
+    return {speaker: round(100.0 * value / total) for speaker, value in per_speaker.items()}

@@ -1,0 +1,305 @@
+"""Интерфейс командной строки транскрибатора."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import logging
+import os
+import pathlib
+import stat
+import sys
+import time
+from collections.abc import Sequence
+
+from . import __version__
+from .config import Settings
+from .engine import Engine
+from .service import Transcriber, _title_from_filename
+from .storage import save_document
+
+logger = logging.getLogger("transcriber")
+
+_EXIT_OK = 0
+_EXIT_FAILED = 1
+
+
+def _positive_int(value: str) -> int:
+    """argparse-тип: целое число не меньше 1."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("Ожидалось целое число") from None
+    if number < 1:
+        raise argparse.ArgumentTypeError("Значение должно быть не меньше 1")
+    return number
+
+
+def _port_number(value: str) -> int:
+    """argparse-тип: номер порта от 1 до 65535."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("Ожидался номер порта") from None
+    if not 1 <= number <= 65535:
+        raise argparse.ArgumentTypeError("Порт должен быть от 1 до 65535")
+    return number
+
+
+def _speakers_value(value: str) -> str:
+    """argparse-тип поля числа говорящих: «auto» или целое от 1 до 20."""
+    if value == "auto":
+        return value
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "Число говорящих должно быть «auto» или целое от 1 до 20"
+        ) from None
+    if not 1 <= number <= 20:
+        raise argparse.ArgumentTypeError("Число говорящих должно быть «auto» или целое от 1 до 20")
+    return value
+
+
+def _host_address(value: str) -> str:
+    """argparse-тип: непустой адрес сервера."""
+    address = value.strip()
+    if not address:
+        raise argparse.ArgumentTypeError("Адрес не может быть пустым")
+    return address
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Собрать парсер аргументов командной строки."""
+    parser = argparse.ArgumentParser(
+        prog="transcriber",
+        description="Транскрибация русской речи в Markdown (GigaAM v3, локально).",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    subparsers = parser.add_subparsers(dest="command")
+
+    serve = subparsers.add_parser("serve", help="Запустить веб-интерфейс")
+    _add_common_model_args(serve)
+    serve.add_argument(
+        "--host", type=_host_address, default=None, help="Адрес сервера (по умолчанию 127.0.0.1)"
+    )
+    serve.add_argument(
+        "--port", type=_port_number, default=None, help="Порт сервера (по умолчанию 7641)"
+    )
+    serve.add_argument(
+        "--no-browser", action="store_true", help="Не открывать браузер при запуске сервера"
+    )
+
+    files = subparsers.add_parser("files", help="Расшифровать аудиофайлы из командной строки")
+    _add_common_model_args(files)
+    files.add_argument("inputs", nargs="+", help="Аудиофайлы для расшифровки")
+    files.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        help="Путь к файлу результата (один вход) или к папке (несколько входов)",
+    )
+    files.add_argument("--timestamps", action="store_true", help="Добавить метки времени к абзацам")
+    speakers_group = files.add_mutually_exclusive_group()
+    speakers_group.add_argument(
+        "--speakers",
+        type=_speakers_value,
+        default="auto",
+        help="Распознавать говорящих: auto (автоматически) или число от 1 до 20",
+    )
+    speakers_group.add_argument(
+        "--no-speakers", action="store_true", help="Не распознавать говорящих"
+    )
+    files.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Разрешить перезапись существующих файлов результата",
+    )
+    return parser
+
+
+def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--threads",
+        type=_positive_int,
+        default=None,
+        help="Число потоков ONNX Runtime (по умолчанию до 4)",
+    )
+    parser.add_argument("--max-upload-mib", type=_positive_int, help="Лимит файла в МиБ")
+    parser.add_argument(
+        "--max-pcm-mib", type=_positive_int, help="Лимит декодированного звука в МиБ"
+    )
+    parser.add_argument(
+        "--vad",
+        choices=Settings().vad_options,
+        default=None,
+        help="Детектор речи: silero-vad или gigaam-vad",
+    )
+    parser.add_argument(
+        "--model",
+        choices=("gigaam-v3-e2e-rnnt", "gigaam-v3-e2e-ctc"),
+        default=None,
+        help="Модель: gigaam-v3-e2e-rnnt или gigaam-v3-e2e-ctc",
+    )
+    parser.add_argument("--int8", action="store_true", help="Использовать int8-версию модели")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Точка входа CLI; возвращает код завершения."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        stream=sys.stderr,
+    )
+    argv_list = list(sys.argv[1:] if argv is None else argv)
+    if not argv_list:
+        argv_list = ["serve"]
+    if argv_list[0] not in ("files", "serve", "-h", "--help", "--version"):
+        argv_list = ["files", *argv_list]
+    args = build_parser().parse_args(argv_list)
+    return _cmd_serve(args) if args.command == "serve" else _cmd_files(args)
+
+
+def _settings_from_args(args: argparse.Namespace) -> Settings:
+    """Собрать настройки из аргументов; отсутствующие берутся из значений по умолчанию."""
+    defaults = Settings()
+    return Settings(
+        model=args.model if args.model is not None else defaults.model,
+        precision="int8" if args.int8 else defaults.precision,
+        vad=args.vad if args.vad is not None else defaults.vad,
+        host=args.host if getattr(args, "host", None) is not None else defaults.host,
+        port=args.port if getattr(args, "port", None) is not None else defaults.port,
+        timestamps=getattr(args, "timestamps", False) or defaults.timestamps,
+        speakers=defaults.speakers
+        if _speakers_setting(args) is None
+        else bool(_speakers_setting(args)),
+        num_speakers=_num_speakers_setting(args),
+        threads=args.threads or defaults.threads,
+        max_upload_bytes=(
+            args.max_upload_mib * 1024**2 if args.max_upload_mib else defaults.max_upload_bytes
+        ),
+        max_pcm_bytes=(args.max_pcm_mib * 1024**2 if args.max_pcm_mib else defaults.max_pcm_bytes),
+    )
+
+
+def _speakers_setting(args: argparse.Namespace) -> bool | None:
+    """Настройки говорящих из аргументов файлов; для serve значения нет."""
+    if not hasattr(args, "speakers"):
+        return None
+    return not getattr(args, "no_speakers", False)
+
+
+def _num_speakers_setting(args: argparse.Namespace) -> int | None:
+    """Ручное число говорящих из аргументов файлов; None — автоматически."""
+    if not hasattr(args, "speakers") or getattr(args, "no_speakers", False):
+        return None
+    if args.speakers == "auto":
+        return None
+    return int(args.speakers)
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    settings = _settings_from_args(args)
+    logger.info(
+        "Запуск сервера на http://%s:%d (модель %s, %s)",
+        settings.host,
+        settings.port,
+        settings.model,
+        settings.precision,
+    )
+    web = importlib.import_module("transcriber.web")  # ленивый импорт: модуль добавляет веб-агент
+
+    try:
+        web.serve(settings, open_browser=not args.no_browser)
+    except (ValueError, OSError) as exc:
+        logger.error("Не удалось запустить сервер: %s", exc)
+        return _EXIT_FAILED
+    return _EXIT_OK
+
+
+def _cmd_files(args: argparse.Namespace) -> int:
+    settings = _settings_from_args(args)
+    engine = Engine(settings)
+    transcriber = Transcriber(settings, engine=engine)
+    inputs = [pathlib.Path(p) for p in args.inputs]
+    multiple = len(inputs) > 1
+    overwrite = getattr(args, "overwrite", False)
+    output = pathlib.Path(args.output) if args.output else None
+    # Несколько входов или существующая папка -o — режим папки;
+    # в остальных случаях -o указывает на файл результата.
+    dir_mode = output is not None and (multiple or output.is_dir())
+    failures = 0
+    written: set[pathlib.Path] = set()
+    try:
+        for path in inputs:
+            try:
+                target = output
+                if dir_mode and output is not None:
+                    target = output / f"{_title_from_filename(path.name)}.md"
+                if target is not None:
+                    if target.exists() and any(
+                        item.exists() and item.samefile(target) for item in inputs
+                    ):
+                        raise ValueError("Нельзя заменять исходную запись расшифровкой")
+                    if target.resolve() in written:
+                        raise ValueError("Две записи имеют одно имя результата")
+                    if target.exists() and not overwrite:
+                        raise FileExistsError(
+                            f"Файл уже существует: {target}. Для замены добавьте --overwrite"
+                        )
+                started = time.perf_counter()
+                if not path.is_file():
+                    raise ValueError(f"Файл не найден: {path}")
+                with path.open("rb") as source:
+                    info = os.fstat(source.fileno())
+                    if not stat.S_ISREG(info.st_mode):
+                        raise ValueError("Ожидался обычный файл")
+                    if info.st_size > settings.max_upload_bytes:
+                        raise ValueError("Файл больше допустимого размера")
+                    audio_bytes = source.read(info.st_size + 1)
+                    if len(audio_bytes) != info.st_size:
+                        raise ValueError("Размер записи изменился во время чтения")
+                transcript = transcriber.transcribe(
+                    audio_bytes,
+                    filename=path.name,
+                    save=target is None,
+                    speakers=_speakers_setting(args),
+                    num_speakers=_num_speakers_setting(args),
+                )
+                del audio_bytes
+                out_path = transcript.saved_path
+                if target is not None:
+                    out_path = save_document(target, transcript.markdown, overwrite=overwrite)
+                    written.add(target.resolve())
+                if transcript.speakers_note:
+                    logger.warning("%s", transcript.speakers_note)
+                duration = transcript.duration_s
+                elapsed = time.perf_counter() - started
+                speed = duration / elapsed if elapsed > 0 else 0.0
+                speakers_part = (
+                    f", говорящих: {transcript.num_speakers}"
+                    if transcript.num_speakers is not None
+                    else ""
+                )
+                speed_text = (
+                    f"в {speed:.1f} раза быстрее реального времени"
+                    if speed >= 1.0
+                    else f"скорость {speed:.2f} от реального времени"
+                )
+                print(
+                    f"{path.name}: сохранено в {out_path} "
+                    f"(длительность {duration:.0f} с, обработка {elapsed:.0f} с{speakers_part}, "
+                    f"{speed_text})"
+                )
+            except Exception as exc:
+                failures += 1
+                logger.error("Ошибка при обработке %s: %s", path, exc)
+    finally:
+        close = getattr(transcriber, "close", None)
+        if close is not None:
+            close()
+    return _EXIT_OK if failures == 0 else _EXIT_FAILED
+
+
+if __name__ == "__main__":
+    sys.exit(main())

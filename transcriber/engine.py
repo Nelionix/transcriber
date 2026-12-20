@@ -1,0 +1,245 @@
+"""Движок распознавания: кеш сессий ASR и VAD поверх onnx-asr."""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+import shutil
+import threading
+from bisect import bisect_right
+from collections.abc import Iterator
+from itertools import accumulate
+from typing import Any
+
+import numpy as np
+
+from . import diarize
+from .config import Settings
+from .paragraphs import Segment, Word
+
+logger = logging.getLogger("transcriber")
+
+# Reproduce the exact Hub snapshots used by the model acceptance tests.
+_REVISIONS = {
+    "gigaam-v3-e2e-rnnt": "7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2",
+    "gigaam-v3-e2e-ctc": "7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2",
+    "silero-vad": "4eb445749f1adca3812a6a971e870c7d344d733d",
+    "gigaam-vad": "17f30d12288ec3d3ab8daa698b8d79d6b5eabfbb",
+}
+_PRECISIONS = ("fp32", "int8")
+
+
+class EngineError(RuntimeError):
+    """Ошибка движка распознавания (сообщения — по-русски)."""
+
+
+def _session_options(threads: int | None) -> Any:
+    """Построить SessionOptions ONNX Runtime с заданным числом потоков.
+
+    onnx-asr принимает sess_options в load_model/load_vad — это
+    документированный способ настройки потоков.
+    """
+    if threads is None:
+        return None
+    import onnxruntime as rt
+
+    options = rt.SessionOptions()
+    options.intra_op_num_threads = threads
+    options.inter_op_num_threads = threads
+    return options
+
+
+def _timed_words(result: Any) -> tuple[Word, ...]:
+    """Map UTF-8 token strings to whole words without splitting subwords."""
+    tokens = getattr(result, "tokens", None)
+    times = getattr(result, "timestamps", None)
+    ends = getattr(result, "end_timestamps", None)
+    if not tokens or not times or len(times) != len(tokens):
+        return ()
+    raw = "".join(tokens)
+    if raw.split() != result.text.split() or not all(math.isfinite(x) for x in times):
+        return ()
+    offsets = list(accumulate(len(token) for token in tokens))
+    words = []
+    for match in re.finditer(r"\S+", raw):
+        first = bisect_right(offsets, match.start())
+        last = bisect_right(offsets, match.end() - 1)
+        end = ends[last] if ends and len(ends) == len(tokens) else times[last] + 0.04
+        start = min(result.end, result.start + max(0, times[first]))
+        stop = min(result.end, max(start + 0.01, result.start + end))
+        words.append(Word(start, stop, match.group()))
+    return tuple(words)
+
+
+class Engine:
+    """Лениво загружает и кеширует модели ASR и VAD; потокобезопасен."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._asr: dict[tuple[str, str], Any] = {}
+        self._vads: dict[str, Any] = {}
+        self._loading = False
+        self._ready = False
+        self._lock = threading.Lock()
+        self._loaded_event = threading.Event()
+        self._diarizer: Any = None
+        self._diarization_ready = False
+        self._diarization_error: str | None = None
+
+    @property
+    def ready(self) -> bool:
+        """Модели загружены и готовы к распознаванию."""
+        return self._ready
+
+    @property
+    def loading(self) -> bool:
+        """Идет загрузка моделей в данный момент."""
+        return self._loading
+
+    @property
+    def diarization_ready(self) -> bool:
+        """Модели разделения говорящих загружены и готовы."""
+        return self._diarization_ready
+
+    @property
+    def diarization_error(self) -> str | None:
+        """Сообщение о неудачной загрузке разделения говорящих или None."""
+        return self._diarization_error
+
+    def warm_up(self) -> None:
+        """Загрузить модели по умолчанию (идемпотентно, потокобезопасно)."""
+        if self._loaded_event.is_set():
+            return
+        with self._lock:
+            if self._loaded_event.is_set():
+                return
+            self._loading = True
+            try:
+                self._load_default()
+            except Exception as exc:
+                # сбрасываем состояние, чтобы загрузку можно было повторить
+                self._loading = False
+                self._loaded_event.clear()
+                msg = f"Не удалось загрузить модели: {exc}"
+                raise EngineError(msg) from exc
+            self._load_diarization()
+            self._ready = True
+            self._loading = False
+            self._loaded_event.set()
+            logger.info("Модели загружены и готовы к работе")
+
+    def _load_diarization(self) -> None:
+        """Загрузить модели разделения говорящих; сбой не блокирует расшифровку."""
+        if not self._settings.speakers:
+            return
+        try:
+            diarize.ensure_models(self._settings)
+            # Only the worker instantiates native speaker sessions in normal use.
+        except Exception as exc:
+            # Разделение говорящих не обязательно для распознавания речи:
+            # расшифровка продолжается без меток говорящих.
+            self._diarizer = None
+            self._diarization_ready = False
+            self._diarization_error = (
+                "Говорящие не определены: не удалось загрузить модели разделения говорящих."
+            )
+            logger.warning("Не удалось загрузить модели разделения говорящих: %s", exc)
+            return
+        self._diarization_ready = True
+        self._diarization_error = None
+
+    def diarize(
+        self, waveform: np.ndarray, *, num_speakers: int | None = None
+    ) -> diarize.Diarization:
+        """Выполнить разделение говорящих; ошибка, если модели не готовы."""
+        if not self._diarization_ready:
+            msg = self._diarization_error or ("Модели разделения говорящих не загружены")
+            raise diarize.DiarizationError(msg)
+        if self._diarizer is None:
+            self._diarizer = diarize.load_diarizer(self._settings)
+        return diarize.run_diarization(
+            self._diarizer,
+            waveform,
+            num_speakers=num_speakers,
+            threshold=self._settings.diarization_threshold,
+        )
+
+    def _load_default(self) -> None:
+        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            raise EngineError("Требуются FFmpeg и ffprobe в PATH")
+        logger.info(
+            "Загрузка модели распознавания: %s (%s)", self._settings.model, self._settings.precision
+        )
+        self._get_asr(self._settings.model, self._settings.precision)
+        self._get_vad(self._settings.vad)
+
+    def _get_asr(self, model: str, precision: str) -> Any:
+        key = (model, precision)
+        if key in self._asr:
+            return self._asr[key]
+        if precision not in _PRECISIONS:
+            msg = f"Неизвестная точность модели: {precision}"
+            raise ValueError(msg)
+        import onnx_asr
+
+        path = self._settings.models_dir / f"{model}-{precision}"
+        sess = _session_options(self._settings.threads)
+        try:
+            loaded = onnx_asr.load_model(
+                model,
+                path=str(path),
+                revision=_REVISIONS.get(model),
+                quantization=None if precision == "fp32" else "int8",
+                sess_options=sess,
+            )
+        except Exception as exc:
+            msg = f"Не удалось загрузить модель {model} ({precision}): {exc}"
+            raise EngineError(msg) from exc
+        self._asr[key] = loaded
+        return loaded
+
+    def _get_vad(self, vad: str) -> Any:
+        if vad in self._vads:
+            return self._vads[vad]
+        if vad not in self._settings.vad_options:
+            msg = f"Неизвестный детектор речи: {vad}"
+            raise ValueError(msg)
+        import onnx_asr
+
+        subdir = "vad-silero" if vad == "silero-vad" else "vad-gigaam"
+        path = self._settings.models_dir / subdir
+        try:
+            loaded = onnx_asr.load_vad(
+                vad, path=str(path), revision=_REVISIONS.get(vad), sess_options=_session_options(1)
+            )
+        except Exception as exc:
+            msg = f"Не удалось загрузить детектор речи {vad}: {exc}"
+            raise EngineError(msg) from exc
+        self._vads[vad] = loaded
+        return loaded
+
+    def iter_segments(
+        self, waveform: np.ndarray, *, sample_rate: int = 16000, vad: str | None = None
+    ) -> Iterator[Segment]:
+        """Распознать волну и вернуть итератор сегментов (ленивый)."""
+        if not self._loaded_event.is_set():
+            self.warm_up()
+        vad_id = vad if vad is not None else self._settings.vad
+        model = self._get_asr(self._settings.model, self._settings.precision)
+        vad_instance = self._get_vad(vad_id)
+        try:
+            if hasattr(model, "with_timestamps"):
+                model = model.with_timestamps()
+            pipeline = model.with_vad(
+                vad_instance,
+                min_silence_duration_ms=self._settings.vad_min_silence_ms,
+            )
+            results = pipeline.recognize(waveform, sample_rate=sample_rate)
+            for res in results:
+                yield Segment(res.start, res.end, res.text, words=_timed_words(res))
+        except EngineError:
+            raise
+        except Exception as exc:
+            msg = f"Ошибка распознавания: {exc}"
+            raise EngineError(msg) from exc

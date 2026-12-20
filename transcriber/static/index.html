@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Транскрибация русской речи в Markdown локально на этом компьютере">
+  <title>Транскрибация</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-state="idle">
+  <main class="page">
+    <header class="header">
+      <h1>Транскрибация</h1>
+      <p class="hint">Загрузите файл или запишите голос. Звук обрабатывается на компьютере с сервером.</p>
+    </header>
+
+    <div id="recent" hidden>
+      <label for="history">В этой вкладке</label>
+      <select id="history" aria-label="Последние расшифровки"></select>
+      <button id="forget" type="button">Очистить список</button>
+    </div>
+
+    <section id="dropzone" class="dropzone" role="button" tabindex="0"
+             aria-label="Выбрать аудиофайл: перетащите или нажмите">
+      <input id="file-input" type="file" accept="audio/*,video/*" hidden>
+      <p class="dropzone-hint">Перетащите аудиофайл сюда или нажмите, чтобы выбрать</p>
+      <div class="actions">
+        <button id="pick-btn" type="button">Выбрать файл</button>
+        <button id="record-btn" type="button">Записать с микрофона</button>
+      </div>
+    </section>
+
+    <section id="record-block" class="record-block">
+      <p id="record-timer" class="record-timer">00:00</p>
+      <p class="hint">Говорите в микрофон и нажмите «Остановить запись», когда закончите</p>
+      <div class="actions">
+        <button id="stop-btn" type="button">Остановить запись</button>
+      </div>
+    </section>
+
+    <section id="preview" class="preview">
+      <audio id="preview-audio" controls></audio>
+      <span id="file-name" class="file-name"></span>
+    </section>
+
+    <section class="settings">
+      <div class="field">
+        <label for="vad-select">Детекция речи</label>
+        <select id="vad-select"></select>
+      </div>
+      <div class="field field-checkbox">
+        <input type="checkbox" id="speakers">
+        <label for="speakers">Распознавать говорящих</label>
+      </div>
+      <div class="field">
+        <label for="num-speakers">Число говорящих</label>
+        <select id="num-speakers">
+          <option value="auto">автоматически</option>
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+          <option value="5">5</option>
+          <option value="6">6</option>
+          <option value="7">7</option>
+          <option value="8">8</option>
+          <option value="9">9</option>
+          <option value="10">10</option>
+        </select>
+      </div>
+      <div class="field field-checkbox">
+        <input type="checkbox" id="timestamps">
+        <label for="timestamps">Добавлять метки времени</label>
+      </div>
+      <div class="field field-checkbox">
+        <input type="checkbox" id="save" checked>
+        <label for="save">Сохранить .md на сервере</label>
+      </div>
+      <p id="model-status" class="model-status">Модель загружается…</p>
+    </section>
+
+    <div class="actions main-action">
+      <button id="transcribe-btn" type="button" disabled>Транскрибировать</button>
+    </div>
+
+    <section id="progress-block" class="progress-block">
+      <progress aria-label="Ход обработки" id="progress" max="1" value="0"></progress>
+      <button type="button" id="cancel" disabled>Отменить обработку</button>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+
+    <section id="result" class="result">
+      <h2 id="result-title"></h2>
+      <p id="notice" role="status" hidden></p>
+      <p id="speakers-count" class="speakers-count" hidden></p>
+      <div id="result-text"></div>
+      <div id="editor" hidden>
+        <label for="draft">Правки сохранятся в скачанной копии Markdown</label>
+        <textarea id="draft" rows="14" spellcheck="true"></textarea>
+        <button id="export" type="button">Скачать правки</button>
+      </div>
+      <p id="saved-path" class="saved-path"></p>
+      <div class="actions">
+        <button id="copy-btn" type="button">Копировать</button>
+        <button id="edit" type="button">Править Markdown</button>
+        <a id="download-btn" class="button" href="#" download>Скачать .md</a>
+      </div>
+    </section>
+
+    <section id="error" hidden class="error" role="alert"></section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

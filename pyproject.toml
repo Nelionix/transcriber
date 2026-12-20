@@ -1,0 +1,22 @@
+[project]
+name = "transcriber"
+version = "1.2.0"
+description = "Локальная транскрибация русской речи в Markdown при помощи GigaAM v3 ONNX"
+requires-python = ">=3.11"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+dependencies = [
+    "onnx-asr[cpu,hub]>=0.13,<0.14",
+    "numpy",
+    "sherpa-onnx>=2.0,<3",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.32",
+]
+
+[project.scripts]
+transcriber = "transcriber.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

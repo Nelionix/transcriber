@@ -1,0 +1,34 @@
+# Local recordings, transcripts and model weights
+/data/
+/models/
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.opus
+*.flac
+*.webm
+*.mp4
+
+# Local environment and build output
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.log
+*.tmp
+/build/
+/dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Private project materials
+/docs/
+/tools/
+/tests/
+/reports/
+*.zip
+*.bundle
