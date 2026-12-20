@@ -1,17 +1,21 @@
-"""Decode a bounded audio stream, keeping uploaded audio out of the filesystem."""
+"""Decode bounded audio, providing seekable input for MOV-family containers."""
 
 from __future__ import annotations
 
 import contextlib
 import io
+import logging
 import os
 import pathlib
 import subprocess
+import tempfile
 import threading
 from collections.abc import Iterator
+from typing import BinaryIO
 
 import numpy as np
 
+logger = logging.getLogger("transcriber.audio")
 _TIMEOUT_S = 600
 DEFAULT_PCM_LIMIT = 512 * 1024**2
 # Accept self-contained media containers. Exclude playlists and image sequences.
@@ -37,6 +41,20 @@ def _source(source: bytes) -> Iterator[tuple[str, tuple[int, ...]]]:
             yield f"/proc/self/fd/{fd}", (fd,)
         finally:
             os.close(fd)
+    elif source[4:8] in (b"ftyp", b"moov", b"mdat", b"free", b"wide", b"skip"):
+        # Windows has no memfd. Both tools must be able to reopen the same
+        # closed file and seek through it, regardless of the upload filename.
+        with contextlib.ExitStack() as stack:
+            try:
+                directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="transcriber-"))
+                path = pathlib.Path(directory, "media")
+                path.write_bytes(source)
+            except OSError as exc:
+                raise AudioDecodeError(
+                    "Не удалось создать временную копию записи. "
+                    "Проверьте свободное место и доступ к папке временных файлов."
+                ) from exc
+            yield str(path), ()
     else:
         yield "pipe:0", ()
 
@@ -47,22 +65,30 @@ def _feed(process: subprocess.Popen[bytes], data: bytes) -> None:
         process.stdin.write(data)
 
 
+def _drain_errors(stream: BinaryIO, diagnostic: bytearray) -> None:
+    # Drain concurrently with PCM, keeping only a bounded prefix for the server log.
+    while chunk := stream.read(8192):
+        diagnostic.extend(chunk[: 1024 - len(diagnostic)])
+
+
 def _read_pcm(
     cmd: list[str],
     fds: tuple[int, ...],
-    source: bytes,
+    stdin_data: bytes | None,
     limit: int,
     cancel: threading.Event | None,
 ) -> bytes:
     # Bound output even if a container has no trustworthy duration metadata.
     with subprocess.Popen(
         cmd,
-        stdin=subprocess.DEVNULL if fds else subprocess.PIPE,
+        stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         pass_fds=fds,
     ) as proc:
-        assert proc.stdout is not None
+        assert proc.stdout is not None and proc.stderr is not None
+        diagnostic = bytearray()
+        errors = threading.Thread(target=_drain_errors, args=(proc.stderr, diagnostic), daemon=True)
         expired = threading.Event()
         finished = threading.Event()
 
@@ -77,8 +103,9 @@ def _read_pcm(
 
         monitor = threading.Thread(target=watch, daemon=True)
         monitor.start()
-        if not fds:
-            threading.Thread(target=_feed, args=(proc, source), daemon=True).start()
+        errors.start()
+        if stdin_data is not None:
+            threading.Thread(target=_feed, args=(proc, stdin_data), daemon=True).start()
         try:
             pcm = io.BytesIO()
             while chunk := proc.stdout.read(256 * 1024):
@@ -93,12 +120,20 @@ def _read_pcm(
             if expired.is_set():
                 raise AudioDecodeError("Декодирование прервано")
             if code or not pcm.tell():
+                errors.join()
+                logger.warning(
+                    "FFmpeg завершил декодирование с кодом %d, получено %d байт PCM. %r",
+                    code,
+                    pcm.tell(),
+                    diagnostic.decode("utf-8", "replace").strip(),
+                )
                 raise AudioDecodeError("Не удалось прочитать аудиофайл. Проверьте формат записи.")
             return pcm.getvalue()
         finally:
             finished.set()
             if proc.poll() is None:
                 proc.kill()
+            errors.join()
 
 
 def decode_channels(
@@ -109,13 +144,16 @@ def decode_channels(
     cancel: threading.Event | None = None,
 ) -> np.ndarray:
     """Decode 16 kHz float32. Only a genuine stereo source can use channel mode."""
+    if cancel and cancel.is_set():
+        raise AudioDecodeError("Обработка отменена")
     try:
         with _source(source) as (name, fds):
+            stdin_data = source if name == "pipe:0" else None
             options = [
                 "-v",
                 "error",
                 "-protocol_whitelist",
-                "file" if fds else "pipe",
+                "pipe" if stdin_data is not None else "file",
                 "-format_whitelist",
                 _FORMATS,
             ]
@@ -133,14 +171,17 @@ def decode_channels(
                     "csv=p=0",
                     name,
                 ],
-                input=None if fds else source,
+                input=stdin_data,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 timeout=30,
                 pass_fds=fds,
                 check=False,
             )
-            if probe.returncode or not probe.stdout.strip():
+            if probe.returncode:
+                logger.warning("ffprobe не смог прочитать контейнер, код %d", probe.returncode)
+                raise AudioDecodeError("Не удалось прочитать аудиофайл. Проверьте формат записи.")
+            if not probe.stdout.strip():
                 raise AudioDecodeError("Не удалось прочитать аудиофайл. Нет звуковой дорожки.")
             channels = 2 if probe.stdout.splitlines()[0].split(b",")[0] == b"2" else 1
             cmd = [
@@ -160,7 +201,7 @@ def decode_channels(
                 "f32le",
                 "pipe:1",
             ]
-            pcm = _read_pcm(cmd, fds, source, limit, cancel)
+            pcm = _read_pcm(cmd, fds, stdin_data, limit, cancel)
     except FileNotFoundError as exc:
         raise AudioDecodeError("Установите FFmpeg и ffprobe и повторите.") from exc
     except subprocess.TimeoutExpired as exc:
