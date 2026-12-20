@@ -8,7 +8,9 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/editor.css">
   <script defer src="/static/app.js"></script>
+  <script defer src="/static/editor.js"></script>
 </head>
 <body data-state="idle">
   <header>
@@ -131,11 +133,26 @@
             <button id="export" class="primary" hidden><svg aria-hidden="true"><use href="/static/icons.svg#download"/></svg> Скачать правки</button>
           </div>
         </div>
-        <div id="result-player"></div>
+        <div id="listening">
+          <canvas id="signal" aria-label="Звуковая волна. Потяните для выделения фрагмента"></canvas>
+          <div id="result-player"></div>
+          <div class="tools">
+            <button id="fragment" hidden></button><button id="unselect" hidden>Снять выделение</button>
+            <label>Скорость <select id="speed"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
+            <span class="hint">Пробел — пауза · ← → 5 с · Потяните по волне для повтора</span>
+          </div>
+        </div>
+        <div class="tools" id="edit-tools">
+          <button id="inline-edit" aria-pressed="false">Править реплики</button>
+          <button id="names" hidden>Имена говорящих</button>
+          <label id="relink" class="button" hidden>Подключить аудио<input type="file" id="link-file" accept="audio/*,video/*"></label>
+          <span id="edit-state" class="hint"></span>
+        </div>
+        <div class="tools" id="name-fields" hidden></div>
         <p id="notice" role="status" hidden></p>
         <div id="result-text"></div>
         <div id="editor" hidden>
-          <label for="draft">Правки сохранятся в скачанной копии Markdown</label>
+          <label for="draft">Отдельная копия Markdown. Изменения здесь не влияют на реплики.</label>
           <textarea id="draft" rows="14" spellcheck="true"></textarea>
         </div>
       </div>

@@ -1,0 +1,263 @@
+"use strict";
+
+const ui = elements;
+const signal = ui.signal;
+let selection = null;
+let stopAt = null;
+let dragStart = null;
+let editing = false;
+let activeLine;
+let activeWord;
+
+function speakerName(p) {
+  const doc = state.result;
+  if (!(doc.num_speakers > 1)) return "";
+  return doc.names[p.speaker]?.trim() || (p.speaker ? "Говорящий " + p.speaker : "Говорящий не определён");
+}
+
+function stamp(seconds) {
+  const n = Math.floor(seconds);
+  return [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60]
+    .map(x => String(x).padStart(2, "0")).join(":");
+}
+
+function lines(markdown, times = state.result.timestamps) {
+  return state.result.paragraphs.map(p => {
+    const name = speakerName(p);
+    const label = !name ? "" : markdown ? "**" + name + ":** " : name + ": ";
+    return (times ? "[" + stamp(p.start) + "] " : "") + label + p.text;
+  });
+}
+
+function documentChanged() {
+  const doc = state.result;
+  doc.changed = doc.unsaved = state.dirty = true;
+  doc.text = lines(false).join("\n\n");
+  doc.markdown = "# " + doc.title + "\n\n" + lines(true).join("\n\n") + "\n";
+  if (doc.rawDraft == null) ui.draft.value = doc.markdown;
+  ui["edit-state"].textContent = "Есть правки · Ctrl+S для скачивания";
+}
+
+function saveBlob(data, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data]));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+
+ui["download-btn"].onclick = event => {
+  event.preventDefault();
+  saveBlob(state.result.markdown, state.result.title + ".md");
+  state.result.unsaved = false;
+  state.dirty = !!state.result.rawDirty;
+};
+
+function playFrom(start, end = null) {
+  if (!state.file) return;
+  stopAt = end;
+  audio.currentTime = start;
+  audio.play().catch(() => setStatus("Браузер не смог воспроизвести эту запись."));
+}
+
+function renderLines() {
+  const doc = state.result;
+  const container = ui["result-text"];
+  container.replaceChildren();
+  ui["inline-edit"].setAttribute("aria-pressed", String(editing));
+  ui["inline-edit"].textContent = editing ? "Готово" : "Править реплики";
+  for (const p of doc.paragraphs) {
+    const line = document.createElement("p");
+    const seek = document.createElement(state.file ? "button" : "time");
+    seek.className = state.file ? "seek" : "timestamp";
+    seek.textContent = formatSeconds(p.start);
+    if (state.file) {
+      seek.setAttribute("aria-label", "Слушать с " + seek.textContent);
+      seek.onclick = () => playFrom(p.start);
+    }
+    const body = document.createElement("span");
+    const name = speakerName(p);
+    if (name) {
+      const label = document.createElement("strong");
+      label.textContent = name;
+      body.append(label);
+    }
+    if (editing) {
+      const input = document.createElement("textarea");
+      input.rows = Math.max(2, Math.ceil(p.text.length / 65));
+      input.value = p.text;
+      input.setAttribute("aria-label", "Реплика " + stamp(p.start));
+      input.oninput = () => {
+        p.text = input.value;
+        p.words = [];
+        documentChanged();
+      };
+      body.append(input);
+    } else if (p.words?.length && p.words.map(w => w.text).join(" ") === p.text) {
+      p.words.forEach((word, i) => {
+        const span = document.createElement("span");
+        span.className = "word";
+        span.textContent = word.text;
+        if (state.file) span.onclick = () => playFrom(word.start);
+        if (i) body.append(" ");
+        body.append(span);
+      });
+    } else body.append(p.text);
+    line.append(seek, body);
+    container.append(line);
+  }
+  if (!doc.paragraphs.length) container.textContent = doc.text;
+  highlight();
+}
+
+function initEditor(doc) {
+  editing = false;
+  doc.names ||= {};
+  ui["edit-state"].textContent = "";
+  ui["name-fields"].replaceChildren();
+  ui["name-fields"].hidden = true;
+  ui["edit-tools"].hidden = false;
+  ui.names.hidden = !(doc.num_speakers > 1);
+  ui["inline-edit"].disabled = !doc.paragraphs.length;
+  for (let n = 1; n <= doc.num_speakers; n++) {
+    const input = document.createElement("input");
+    input.value = doc.names[n] || "";
+    input.maxLength = 80;
+    const label = document.createElement("label");
+    label.append("Говорящий " + n, input);
+    input.oninput = () => {
+      doc.names[n] = input.value;
+      documentChanged();
+      renderLines();
+    };
+    ui["name-fields"].append(label);
+  }
+  ui.listening.hidden = !state.file;
+  ui.relink.hidden = !!state.file;
+  audio.playbackRate = Number(ui.speed.value);
+  stopAt = dragStart = null;
+  selectRange(null);
+  renderLines();
+}
+
+ui["inline-edit"].onclick = () => { editing = !editing; renderLines(); };
+ui.names.onclick = () => { ui["name-fields"].hidden = !ui["name-fields"].hidden; };
+ui["link-file"].onchange = event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  state.file = file;
+  state.objectUrl = URL.createObjectURL(file);
+  audio.src = state.objectUrl;
+  ui["result-player"].append(audio);
+  initEditor(state.result);
+};
+ui.speed.onchange = () => { audio.playbackRate = Number(ui.speed.value); };
+
+function draw() {
+  const peaks = state.result?.peaks;
+  if (!peaks?.length || !signal.clientWidth) return;
+  const w = signal.width = Math.round(signal.clientWidth * devicePixelRatio);
+  const h = signal.height = Math.round(signal.clientHeight * devicePixelRatio);
+  const ctx = signal.getContext("2d");
+  const color = key => getComputedStyle(signal).getPropertyValue("--" + key);
+  const scale = w / state.result.duration_s;
+  if (selection) {
+    ctx.fillStyle = color("tint");
+    ctx.fillRect(selection[0] * scale, 0, (selection[1] - selection[0]) * scale, h);
+  }
+  const elapsed = audio.currentTime * scale;
+  const step = Math.max(3 * devicePixelRatio, w / peaks.length);
+  const accent = color("accent"), wave = color("wave");
+  for (let x = 0; x < w; x += step) {
+    const start = Math.floor(x * peaks.length / w);
+    const end = Math.ceil((x + step) * peaks.length / w);
+    const height = Math.max(2, Math.sqrt(Math.min(1, Math.max(...peaks.slice(start, end)))) * h);
+    ctx.fillStyle = x < elapsed ? accent : wave;
+    ctx.fillRect(x, (h - height) / 2, step * .7, height);
+  }
+  ctx.fillStyle = color("ink");
+  ctx.fillRect(elapsed, 0, 2 * devicePixelRatio, h);
+}
+
+function selectRange(range) {
+  selection = range;
+  ui.fragment.hidden = ui.unselect.hidden = !range;
+  if (range) ui.fragment.textContent = "Слушать " + range.map(formatSeconds).join(" – ");
+  draw();
+}
+function position(event) {
+  const box = signal.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * state.result.duration_s;
+}
+signal.onpointerdown = event => {
+  signal.setPointerCapture(event.pointerId);
+  dragStart = position(event);
+};
+signal.onpointermove = event => {
+  if (dragStart != null) selectRange([dragStart, position(event)].sort((a,b) => a-b));
+};
+signal.onpointerup = event => {
+  if (dragStart == null) return;
+  const end = position(event);
+  if (Math.abs(end - dragStart) < .15) {
+    selectRange(null);
+    playFrom(end);
+  } else selectRange([dragStart, end].sort((a,b) => a-b));
+  dragStart = null;
+};
+signal.onpointercancel = () => { dragStart = null; selectRange(null); };
+ui.fragment.onclick = () => playFrom(...selection);
+ui.unselect.onclick = () => { stopAt = null; selectRange(null); };
+new ResizeObserver(draw).observe(signal);
+ui.theme.addEventListener("click", draw);
+
+function highlight() {
+  if (!state.result || !state.file) return;
+  const t = audio.currentTime;
+  const i = state.result.paragraphs.findIndex(p => p.start <= t && t < p.end);
+  const line = ui["result-text"].children[i];
+  const words = state.result.paragraphs[i]?.words || [];
+  const index = words.findIndex((w, j) => w.start <= t && t < (words[j + 1]?.start ?? w.end));
+  const word = index < 0 ? null : line?.querySelectorAll(".word")[index];
+  if (activeLine !== line) {
+    activeLine?.classList.remove("current");
+    line?.classList.add("current");
+    activeLine = line;
+  }
+  if (activeWord !== word) {
+    activeWord?.classList.remove("current");
+    word?.classList.add("current");
+    activeWord = word;
+  }
+}
+let animation;
+function tick() {
+  if (stopAt != null && audio.currentTime >= stopAt) {
+    audio.pause();
+    audio.currentTime = stopAt;
+    stopAt = null;
+  }
+  highlight();
+  if (!audio.paused && state.result) animation = requestAnimationFrame(tick);
+}
+audio.addEventListener("play", () => { cancelAnimationFrame(animation); tick(); });
+audio.addEventListener("timeupdate", () => { draw(); highlight(); });
+document.addEventListener("keydown", event => {
+  if (ui.result.hidden || !state.result || event.altKey || document.querySelector("dialog[open]")) return;
+  if ((event.ctrlKey || event.metaKey) && event.code === "KeyS") {
+    event.preventDefault();
+    (ui.editor.hidden ? ui["download-btn"] : ui.export).click();
+    return;
+  }
+  if (!state.file || event.target.closest("input,textarea,select,button,a,audio,summary")) return;
+  if (event.code === "Space") {
+    event.preventDefault();
+    if (audio.paused) playFrom(audio.currentTime);
+    else audio.pause();
+  } else if (["ArrowLeft","ArrowRight"].includes(event.code)) {
+    event.preventDefault();
+    stopAt = null;
+    audio.currentTime = Math.max(0, audio.currentTime + (event.code === "ArrowLeft" ? -5 : 5));
+  }
+});

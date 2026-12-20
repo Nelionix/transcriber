@@ -33,6 +33,7 @@ class Paragraph:
     end: float
     text: str
     speaker: int | None = None
+    words: tuple[Word, ...] = ()
 
 
 def group_paragraphs(
@@ -71,6 +72,7 @@ def group_paragraphs(
     current_end = 0.0
     current_speaker: int | None = None
     parts: list[str] = []
+    words: list[Word] = []
     for seg in ordered:
         if opened:
             gap = seg.start - current_end
@@ -84,9 +86,11 @@ def group_paragraphs(
                             end=current_end,
                             text=" ".join(" ".join(parts).split()),
                             speaker=current_speaker,
+                            words=tuple(words),
                         )
                     )
                 parts = []
+                words = []
                 opened = False
         if not opened:
             opened = True
@@ -96,6 +100,7 @@ def group_paragraphs(
         current_end = max(current_end, seg.end)
         if seg.text:
             parts.append(seg.text)
+            words.extend(seg.words)
     if parts:
         paragraphs.append(
             Paragraph(
@@ -103,6 +108,7 @@ def group_paragraphs(
                 end=current_end,
                 text=" ".join(" ".join(parts).split()),
                 speaker=current_speaker,
+                words=tuple(words),
             )
         )
     return paragraphs

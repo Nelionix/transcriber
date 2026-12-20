@@ -44,6 +44,18 @@ class Transcript:
     channel_mode: bool = False
     speakers_note: str | None = None
     timestamps: bool = False
+    peaks: tuple[float, ...] = ()
+
+
+def _peaks(samples: np.ndarray) -> tuple[float, ...]:
+    """По одному пику на столбец, без копирования всей записи."""
+    if not len(samples):
+        return ()
+    indexes = np.arange(0, len(samples), (len(samples) + 1023) // 1024)
+    high = np.maximum.reduceat(samples, indexes, axis=0)
+    low = np.minimum.reduceat(samples, indexes, axis=0)
+    values = np.maximum(high, -low).reshape(len(indexes), -1).max(axis=1)
+    return tuple(round(float(x), 4) for x in values)
 
 
 class Cancelled(RuntimeError):
@@ -264,6 +276,7 @@ class Transcriber:
             audio_bytes, limit=settings.max_pcm_bytes, cancel=control.event
         )
         duration = audio.duration_s(samples, settings.sample_rate)
+        peaks = _peaks(samples)
         report(0.02)
         control.check()
         channel_mode = (
@@ -338,6 +351,7 @@ class Transcriber:
             markdown=document,
             paragraphs=paragraphs,
             duration_s=duration,
+            peaks=peaks,
             elapsed_s=time.perf_counter() - started,
             saved_path=out_path,
             model=settings.model,

@@ -13,7 +13,7 @@ import typing
 import webbrowser
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from urllib.parse import quote, urlsplit
 
 import fastapi
@@ -471,10 +471,8 @@ def _job_payload(job: Job) -> dict[str, object]:
             "text": job.result.text,
             "timestamps": job.result.timestamps,
             "channel_mode": job.result.channel_mode,
-            "paragraphs": [
-                {"start": p.start, "end": p.end, "text": p.text, "speaker": p.speaker}
-                for p in job.result.paragraphs
-            ],
+            "peaks": job.result.peaks,
+            "paragraphs": [asdict(p) for p in job.result.paragraphs],
             "markdown": job.result.markdown,
             "saved_path": saved,
             "duration_s": job.result.duration_s,

@@ -705,34 +705,7 @@ function showResult(result) {
   elements.duration.textContent = formatSeconds(result.duration_s);
   elements["result-model"].textContent = result.model;
   if (state.file) elements["result-player"].append(audio);
-  const paragraphs = result.paragraphs || [];
-  for (const paragraph of paragraphs) {
-    const line = document.createElement("p");
-    const text = document.createElement("span");
-    if (Number.isFinite(paragraph.start)) {
-      const seek = document.createElement(state.file ? "button" : "time");
-      seek.className = state.file ? "seek" : "timestamp";
-      seek.textContent = formatSeconds(paragraph.start);
-      if (state.file) {
-        seek.setAttribute("aria-label", "Слушать с " + seek.textContent);
-        seek.onclick = () => {
-          audio.currentTime = paragraph.start;
-          audio.play().catch(() => setStatus("Не удалось воспроизвести запись в браузере."));
-        };
-      }
-      line.append(seek);
-    }
-    if (result.num_speakers > 1) {
-      const speaker = document.createElement("strong");
-      speaker.textContent = paragraph.speaker != null ? "Говорящий " + paragraph.speaker
-        : "Говорящий не определён";
-      text.append(speaker);
-    }
-    text.append(paragraph.text);
-    line.append(text);
-    container.append(line);
-  }
-  if (!paragraphs.length) container.textContent = result.text || "";
+  initEditor(result);
   const count = elements["speakers-count"];
   count.hidden = !result.num_speakers;
   count.textContent = result.num_speakers ? `Говорящих: ${result.num_speakers}` : "";
@@ -751,14 +724,17 @@ function showResult(result) {
 elements.edit.addEventListener("click", () => {
   const edit = elements.editor.hidden;
   elements.editor.hidden = !edit;
+  elements["edit-tools"].hidden = edit;
+  elements["name-fields"].hidden = true;
   elements["result-text"].hidden = edit;
   elements["download-btn"].hidden = edit;
   elements.export.hidden = !edit;
-  elements.edit.querySelector("span").textContent = edit ? "К оригиналу" : "Править Markdown";
+  elements.edit.querySelector("span").textContent = edit ? "К репликам" : "Править Markdown";
   if (edit) elements.draft.focus();
 });
 elements.draft.addEventListener("input", () => {
-  state.dirty = elements.draft.value !== state.result.markdown;
+  state.dirty = state.result.rawDirty = true;
+  state.result.rawDraft = elements.draft.value;
 });
 elements.export.addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([elements.draft.value], { type: "text/markdown" }));
@@ -767,7 +743,8 @@ elements.export.addEventListener("click", () => {
   anchor.download = state.result.title + "-правки.md";
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  state.dirty = false;
+  state.result.rawDirty = false;
+  state.dirty = !!state.result.unsaved;
 });
 
 /* ---------- копирование ---------- */
