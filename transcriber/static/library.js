@@ -33,6 +33,7 @@ async function persist(doc, id) {
   try {
     await library("put", {id, date: Date.now(), doc});
     if (doc !== state.result || token !== revision) return;
+    if (doc.masked) rememberActive(id);
     doc.rawDirty = doc.unsaved = state.dirty = false;
     ui["edit-state"].textContent = "Сохранено в этом браузере";
     updateLibraryButton();

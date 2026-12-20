@@ -31,6 +31,7 @@ function lines(markdown, times = state.result.timestamps) {
 
 function documentChanged() {
   const doc = state.result;
+  resetReview();
   doc.changed = doc.unsaved = state.dirty = true;
   doc.text = lines(false).join("\n\n");
   doc.markdown = "# " + doc.title + "\n\n" + lines(true).join("\n\n") + "\n";
@@ -146,6 +147,9 @@ function initEditor(doc) {
   editing = false;
   doc.names ||= {};
   initComparison(doc);
+  resetReview();
+  ui["mask-rules"].value = "";
+  ui.privacy.open = false;
   ui["edit-state"].textContent = "";
   ui["name-fields"].replaceChildren();
   ui["name-fields"].hidden = true;
@@ -166,7 +170,7 @@ function initEditor(doc) {
     ui["name-fields"].append(label);
   }
   ui.listening.hidden = !state.file;
-  ui.relink.hidden = !!state.file;
+  ui.relink.hidden = !!state.file || !!doc.masked;
   audio.playbackRate = Number(ui.speed.value);
   stopAt = dragStart = null;
   selectRange(null);

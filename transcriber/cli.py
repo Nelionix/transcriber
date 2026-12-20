@@ -103,6 +103,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к файлу результата (один вход) или к папке (несколько входов)",
     )
     files.add_argument("--dictionary", type=pathlib.Path, help="Словарь замен в UTF-8")
+    files.add_argument(
+        "--redact", action="store_true", help="Скрыть распространённые персональные данные"
+    )
     files.add_argument("--format", choices=FORMATS, default="md", help="Формат результата")
     files.add_argument("--timestamps", action="store_true", help="Добавить метки времени к абзацам")
     speakers_group = files.add_mutually_exclusive_group()
@@ -330,7 +333,7 @@ def _cmd_files(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         logger.error("Ошибка словаря: %s", exc)
         return 1
-    original = args.format == "md" and not rules
+    original = args.format == "md" and not rules and not args.redact
     multiple = len(inputs) > 1
     overwrite = getattr(args, "overwrite", False)
     output = pathlib.Path(args.output) if args.output else None
@@ -341,11 +344,12 @@ def _cmd_files(args: argparse.Namespace) -> int:
     written: set[pathlib.Path] = set()
     remembered = False
     try:
-        for path in inputs:
+        for number, path in enumerate(inputs, 1):
             try:
+                stem = f"Обезличено-{number}" if args.redact else _title_from_filename(path.name)
                 target = output
                 if dir_mode and output is not None:
-                    target = output / f"{_title_from_filename(path.name)}.{args.format}"
+                    target = output / f"{stem}.{args.format}"
                 if target is not None:
                     if target.exists() and any(
                         item.exists() and item.samefile(target) for item in inputs
@@ -385,9 +389,9 @@ def _cmd_files(args: argparse.Namespace) -> int:
                     data: str | bytes = transcript.markdown
                     if not original:
                         document = Document.from_transcript(transcript)
-                        document.replace_terms(rules)
+                        document.replace_terms(rules, args.redact)
                         data = document.export(args.format)
-                    destination = target or settings.data_dir / f"{transcript.title}.{args.format}"
+                    destination = target or settings.data_dir / f"{stem}.{args.format}"
                     out_path = save_document(
                         destination,
                         data,

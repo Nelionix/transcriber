@@ -356,7 +356,7 @@ def create_app(
         except ValueError as exc:
             raise fastapi.HTTPException(400, "Проверьте документ") from exc
         try:
-            await asyncio.to_thread(change.document.replace_terms, change.rules)
+            await asyncio.to_thread(change.document.replace_terms, change.rules, change.redact)
         except ValueError as exc:
             raise fastapi.HTTPException(400, str(exc)) from exc
         return JSONResponse(change.document.model_dump())

@@ -41,3 +41,7 @@ details + details { border-top: var(--line) solid var(--stroke); }
 .alternative { display: block; margin-top: var(--s3); background: var(--tint); padding: var(--s4); border-radius: var(--radius); }
 .tools select, .tools label, .tools button { max-width: 100%; }
 @media print { .alternative { display: none; } }
+#review { margin-top: var(--s4); }
+#redacted-lines { max-height: 50vh; overflow-y: auto; margin-block: var(--s4); padding-inline: var(--s1); }
+#redacted-lines label { display: block; color: var(--secondary); font-size: var(--small); padding-top: var(--s3); }
+#redacted-lines textarea { color: var(--ink); }

@@ -13,6 +13,7 @@
   <script defer src="/static/editor.js"></script>
   <script defer src="/static/library.js"></script>
   <script defer src="/static/compare.js"></script>
+  <script defer src="/static/privacy.js"></script>
 </head>
 <body data-state="idle">
   <header>
@@ -192,6 +193,24 @@
               <button id="retry-asr">Распознать и сравнить</button>
             </div>
             <p class="hint" id="comparison" role="status"></p>
+          </details>
+          <details id="privacy">
+            <summary>Обезличивание</summary>
+            <p class="hint">Поиск по шаблонам может пропустить личные данные. Проверьте имена, адреса, номера документов и числа, записанные словами. Исходная запись, история и ранее сохранённые файлы останутся без изменений.</p>
+            <textarea id="mask-rules" aria-label="Дополнительные правила" rows="2" maxlength="16000" placeholder="Дополнительно, по одному правилу на строку&#10;Никита => [УЧАСТНИК]"></textarea>
+            <div class="tools">
+              <button id="review-mask">Предпросмотр замен</button>
+              <span class="hint" id="mask-status" role="status"></span>
+            </div>
+            <section id="review" hidden>
+              <h3>Проверьте и исправьте копию</h3>
+              <p class="hint">Название и имена говорящих будут заменены. Черновик Markdown и аудио не переносятся.</p>
+              <div id="redacted-lines"></div>
+              <div class="tools">
+                <button id="apply-mask" class="primary">Открыть обезличенную копию</button>
+                <button id="cancel-mask">Отменить</button>
+              </div>
+            </section>
           </details>
           <details id="lexicon">
             <summary>Словарь</summary>

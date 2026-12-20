@@ -775,7 +775,7 @@ elements.cancel.addEventListener("click", async () => {
 function showResult(result) {
   state.result = result;
   const ids = recentJobs();
-  if (!ids.includes(state.jobId)) {
+  if (!result.masked && !ids.includes(state.jobId)) {
     sessionSet("recent", JSON.stringify([state.jobId, ...ids].slice(0, 20)));
   }
   elements.format.hidden = false;
@@ -802,7 +802,8 @@ function showResult(result) {
   elements.notice.textContent = result.speakers_note || "";
   elements["saved-path"].textContent = result.saved_path
     ? `Сохранено в ${result.saved_path}` : "Без записи на диск. Скачайте результат до остановки сервера.";
-  elements["download-btn"].href = `/api/transcriptions/${state.jobId}/download`;
+  elements["download-btn"].href = "#";
+  if (result.masked) elements["saved-path"].textContent = "Обезличенная копия. Проверьте её перед передачей другим людям.";
   showView("result");
   pollHealth();
   elements["progress-block"].hidden = true;

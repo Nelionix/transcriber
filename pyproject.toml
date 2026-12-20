@@ -1,6 +1,6 @@
 [project]
 name = "transcriber"
-version = "1.7.0"
+version = "1.8.0"
 description = "Локальная транскрибация русской речи в Markdown при помощи GigaAM v3 и v4 ONNX"
 requires-python = ">=3.11"
 license = "AGPL-3.0-only"
