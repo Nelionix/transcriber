@@ -35,3 +35,9 @@ details > summary { cursor: pointer; color: var(--accent); padding: var(--s3) 0;
 details[open] { padding-bottom: var(--s4); }
 details + details { border-top: var(--line) solid var(--stroke); }
 @media print { #extensions { display: none; } }
+#metrics, #comparison { font-size: var(--small); color: var(--secondary); margin-top: var(--s3); overflow: auto; overflow-wrap: anywhere; }
+#metrics table { width: 100%; text-align: left; border-collapse: collapse; margin-bottom: var(--s3); }
+#metrics :is(th,td) { padding: var(--s2); border-bottom: var(--line) solid var(--stroke); }
+.alternative { display: block; margin-top: var(--s3); background: var(--tint); padding: var(--s4); border-radius: var(--radius); }
+.tools select, .tools label, .tools button { max-width: 100%; }
+@media print { .alternative { display: none; } }

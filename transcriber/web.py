@@ -325,6 +325,30 @@ def create_app(
             return JSONResponse({"error": "Дождитесь окончания текущей операции"}, status_code=409)
         return JSONResponse({"id": model, "precision": precision}, status_code=202)
 
+    @app.post("/api/benchmark")
+    async def benchmark(request: fastapi.Request) -> fastapi.Response:
+        from .benchmark import Trial, run
+
+        if not gate.acquire(blocking=False):
+            raise fastapi.HTTPException(409, "Сервер занят")
+        try:
+            if manager.busy:
+                raise fastapi.HTTPException(409, "Дождитесь завершения расшифровки")
+            try:
+                async with asyncio.timeout(300):
+                    fields, _, source = await read_upload(request, settings.max_upload_bytes)
+                trial = Trial.model_validate_json(fields.get("trial", ""))
+            except TooLarge as exc:
+                raise fastapi.HTTPException(413, str(exc)) from exc
+            except (TimeoutError, ValueError, LookupError) as exc:
+                raise fastapi.HTTPException(400, "Проверьте параметры теста и эталон") from exc
+            try:
+                return JSONResponse(await asyncio.to_thread(run, settings, source, trial))
+            except ValueError as exc:
+                raise fastapi.HTTPException(400, str(exc)) from exc
+        finally:
+            gate.release()
+
     @app.post("/api/replace")
     async def replace_terms(request: fastapi.Request) -> fastapi.Response:
         try:
@@ -506,6 +530,7 @@ def _job_payload(job: Job) -> dict[str, object]:
             "text": job.result.text,
             "timestamps": job.result.timestamps,
             "channel_mode": job.result.channel_mode,
+            "variant": job.result.model + ":" + job.result.precision,
             "peaks": job.result.peaks,
             "paragraphs": [asdict(p) for p in job.result.paragraphs],
             "markdown": job.result.markdown,

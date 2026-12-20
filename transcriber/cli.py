@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import json
 import logging
 import os
 import pathlib
@@ -119,6 +120,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Разрешить перезапись существующих файлов результата",
     )
+    bench = subparsers.add_parser("benchmark", help="Сравнить установленные модели")
+    bench.add_argument("input", type=pathlib.Path)
+    bench.add_argument("--model", action="append", required=True, metavar="ID:PRECISION")
+    bench.add_argument("--reference", type=pathlib.Path, help="Эталонный текст в UTF-8")
+    bench.add_argument("--priority", choices=("speed", "memory", "accuracy"), default="speed")
+    bench.add_argument("--start", type=float, default=0)
+    bench.add_argument("--end", type=float)
     models = subparsers.add_parser("models", help="Каталог и выбор моделей GigaAM")
     actions = models.add_subparsers(dest="action")
     actions.add_parser("list", help="Показать размеры, источники и выбранную модель")
@@ -182,10 +190,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv_list = list(sys.argv[1:] if argv is None else argv)
     if not argv_list:
         argv_list = ["serve"]
-    if argv_list[0] not in ("files", "serve", "models", "-h", "--help", "--version"):
+    if argv_list[0] not in ("files", "benchmark", "serve", "models", "-h", "--help", "--version"):
         argv_list = ["files", *argv_list]
     parser = build_parser()
     args = parser.parse_args(argv_list)
+    if args.command == "benchmark":
+        from .benchmark import Trial, run
+
+        try:
+            reference = args.reference.read_text(encoding="utf-8-sig") if args.reference else ""
+            trial = Trial(
+                variants=args.model,
+                priority=args.priority,
+                reference=reference,
+                start=args.start,
+                end=args.end,
+            )
+            settings = Settings()
+            with args.input.open("rb") as f:
+                result = run(settings, f.read(settings.max_upload_bytes + 1), trial)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return _EXIT_OK
+        except (OSError, ValueError) as exc:
+            logger.error("Ошибка теста: %s", exc)
+            return 1
     last = catalog.last_working(Settings())
     if args.command == "models" and args.action in (None, "list"):
         for item in catalog.MODELS.values():

@@ -12,6 +12,7 @@
   <script defer src="/static/app.js"></script>
   <script defer src="/static/editor.js"></script>
   <script defer src="/static/library.js"></script>
+  <script defer src="/static/compare.js"></script>
 </head>
 <body data-state="idle">
   <header>
@@ -65,6 +66,19 @@
               <button id="stop-btn"><svg aria-hidden="true"><use href="/static/icons.svg#mic"/></svg> Остановить запись</button>
             </div>
           </div>
+          <details id="benchmark" class="drawer" hidden>
+            <summary>Тест моделей на этой записи</summary>
+            <div class="tools" id="candidates"></div>
+            <textarea id="reference" aria-label="Эталонная расшифровка" rows="3" maxlength="14000" placeholder="Эталонный текст без меток времени для расчёта WER (необязательно)"></textarea>
+            <div class="tools">
+              <select id="priority" aria-label="Приоритет">
+                <option value="speed">Скорость</option><option value="memory">Экономия памяти</option>
+                <option value="accuracy">Точность</option>
+              </select>
+              <button id="test-models">Сравнить</button>
+            </div>
+            <div id="metrics" role="status"></div>
+          </details>
           <div id="progress-block" hidden>
             <progress aria-label="Ход обработки" id="progress" max="1" value="0"></progress>
             <button id="cancel" disabled>Отменить обработку</button>
@@ -170,6 +184,15 @@
         </div>
         <div class="tools" id="name-fields" hidden></div>
         <div id="extensions">
+          <details id="compare" hidden>
+            <summary>Проверить другой моделью</summary>
+            <div class="tools">
+              <select id="second" aria-label="Вторая модель"></select>
+              <select id="scope" aria-label="Область повторного распознавания"></select>
+              <button id="retry-asr">Распознать и сравнить</button>
+            </div>
+            <p class="hint" id="comparison" role="status"></p>
+          </details>
           <details id="lexicon">
             <summary>Словарь</summary>
             <p class="hint">По одной замене на строку. Учитываются границы слов, регистр не важен.</p>

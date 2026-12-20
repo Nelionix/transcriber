@@ -134,6 +134,7 @@ function renderLines() {
         body.append(span);
       });
     } else body.append(p.text);
+    if (!editing) addAlternative(p, body);
     line.append(seek, body);
     container.append(line);
   }
@@ -144,6 +145,7 @@ function renderLines() {
 function initEditor(doc) {
   editing = false;
   doc.names ||= {};
+  initComparison(doc);
   ui["edit-state"].textContent = "";
   ui["name-fields"].replaceChildren();
   ui["name-fields"].hidden = true;
@@ -213,6 +215,9 @@ function draw() {
 
 function selectRange(range) {
   selection = range;
+  ui.scope.options[1].disabled = !range;
+  if (range) ui.scope.value = "selection";
+  else if (ui.scope.value === "selection") ui.scope.value = "all";
   ui.fragment.hidden = ui.unselect.hidden = !range;
   if (range) ui.fragment.textContent = "Слушать " + range.map(formatSeconds).join(" – ");
   draw();

@@ -123,6 +123,7 @@ function updateControls(name) {
   elements["record-block"].hidden = name !== "recording";
   elements.empty.hidden = !!state.file || name === "recording";
   elements.preview.hidden = !state.file || name === "recording";
+  elements.benchmark.hidden = !state.file || busy || name === "done";
   elements["pick-btn"].querySelector("span").textContent = state.file ? "Заменить файл" : "Выбрать файл";
   elements.sources.hidden = ["permission", "recording", "processing"].includes(name);
   document.querySelector(".art").hidden = !!state.file || name === "recording";
@@ -278,6 +279,9 @@ function setFile(file) {
   }
   elements["file-size"].textContent = fileSize(file.size);
   state.file = file;
+  elements.metrics.replaceChildren();
+  elements.reference.value = "";
+  if (elements.benchmark.open) loadVariants();
   state.jobId = null;
   rememberActive(null);
   state.result = null;

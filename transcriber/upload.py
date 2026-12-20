@@ -81,7 +81,7 @@ class Form:
                 raise TooLarge(f"Файл больше {limit_text(self.limit)}")
             self.audio.write(memoryview(data)[start:end])
         else:
-            if len(self.field) + end - start > 4096:
+            if len(self.field) + end - start > (60000 if self.name == "trial" else 4096):
                 raise ValueError
             self.field.extend(data[start:end])
 
