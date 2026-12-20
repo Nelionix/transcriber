@@ -46,9 +46,39 @@ function saveBlob(data, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 
-ui["download-btn"].onclick = event => {
+async function postJSON(path, data) {
+  const response = await fetch(path, {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
+  if (!response.ok) throw new Error((await response.json()).error || "Ошибка запроса");
+  return response;
+}
+
+function exportDocument() {
+  const {title, timestamps, paragraphs} = state.result;
+  return {title, timestamps, paragraphs: paragraphs.map(p => ({
+    start: p.start, end: p.end, text: p.text, speaker: speakerName(p)
+  }))};
+}
+
+ui["download-btn"].onclick = async event => {
   event.preventDefault();
-  saveBlob(state.result.markdown, state.result.title + ".md");
+  const fmt = ui.format.value;
+  const doc = state.result;
+  if (fmt === "pdf") {
+    editing = false;
+    renderLines();
+    window.print();
+    return;
+  }
+  try {
+    const snapshot = doc.markdown;
+    const data = fmt === "md" ? snapshot : await (await postJSON("/api/export/" + fmt, exportDocument())).blob();
+    saveBlob(data, doc.title + "." + fmt);
+    if (doc !== state.result || snapshot !== doc.markdown) return;
+  } catch (error) {
+    setStatus("Не удалось скачать документ. " + error.message);
+    return;
+  }
   state.result.unsaved = false;
   state.dirty = !!state.result.rawDirty;
 };

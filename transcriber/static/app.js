@@ -76,6 +76,7 @@ function showView(view) {
     if (tab.dataset.view === (view === "result" ? "studio" : view)) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
+  elements.queue.hidden = !batch.length || !["result","studio"].includes(view);
   if (view === "models") refreshModels();
   if (view === "history") renderHistory();
   if (view !== "result") audio.pause();
@@ -98,6 +99,7 @@ elements["model-select"].onclick = () => {
 };
 elements.new.onclick = () => {
   if (!canLeave()) return;
+  clearBatch();
   releaseFile();
   state.result = state.jobId = null;
   rememberActive(null);
@@ -191,6 +193,74 @@ function formatProgress(fraction) {
 
 /* ---------- выбор файла ---------- */
 
+let batch = [];
+let cursor = 0;
+function clearBatch() {
+  batch = [];
+  cursor = 0;
+  elements.queue.hidden = true;
+  elements["queue-list"].replaceChildren();
+}
+
+function chooseFiles(list) {
+  const files = Array.from(list || []);
+  if (!files.length || !canLeave()) return;
+  clearBatch();
+  if (files.length === 1) return setFile(files[0]);
+  elements.queue.hidden = false;
+  batch = files.map(file => {
+    const row = document.createElement("div");
+    row.className = "row";
+    const name = document.createElement("span");
+    name.textContent = file.name;
+    const label = document.createElement("span");
+    const error = !file.size || file.size > state.maxBytes;
+    label.textContent = error ? "Проверьте размер" : "В очереди";
+    row.append(name, label);
+    elements["queue-list"].append(row);
+    return {file, label, error};
+  });
+  cursor = batch.findIndex(item => !item.error);
+  setFile(files[Math.max(0,cursor)]);
+}
+
+function updateQueue(status) {
+  const item = batch[cursor];
+  if (item && !item.id && state.file === item.file) item.label.textContent = status;
+}
+
+function advanceBatch(result, error) {
+  const item = batch[cursor];
+  if (!item || item.file !== state.file || item.id) return false;
+  updateQueue(error || "Готово");
+  if (result) {
+    item.result = result;
+    item.id = state.jobId;
+    sessionSet("recent", JSON.stringify([item.id, ...recentJobs()].slice(0,20)));
+  }
+  const next = batch.findIndex((entry,i) => i > cursor && !entry.error);
+  if (next >= 0) {
+    cursor = next;
+    setState("ready");
+    setFile(batch[next].file);
+    startTranscribe(true);
+    return true;
+  }
+  for (const ready of batch.filter(entry => entry.result)) {
+    const open = document.createElement("button");
+    open.textContent = "Открыть";
+    open.onclick = () => {
+      if (isBusy(state.status) || !canLeave()) return;
+      setFile(ready.file);
+      state.jobId = ready.id;
+      rememberActive(ready.id);
+      showResult(ready.result);
+    };
+    ready.label.replaceChildren(open);
+  }
+  return false;
+}
+
 function setFile(file) {
   /* Во время транскрибации смена файла запрещена: результат не должен подмениться. */
   if (state.status === "processing") {
@@ -240,6 +310,7 @@ function startRecording() {
     return;
   }
   if (!canLeave()) return;
+  clearBatch();
   const attempt = ++state.recordingAttempt;
   hideError();
   elements["preview-audio"].pause();
@@ -485,8 +556,8 @@ async function prepareModel(id, precision, activate) {
 
 /* ---------- транскрибация ---------- */
 
-function startTranscribe() {
-  if (isBusy(state.status) || !state.file || !state.modelReady || !canLeave()) return;
+function startTranscribe(queued = false) {
+  if (isBusy(state.status) || !state.file || (!queued && !state.modelReady) || !canLeave()) return;
   state.retries = 0;
   state.result = null;
   rememberActive(null);
@@ -498,6 +569,7 @@ function startTranscribe() {
   elements.progress.value = 0;
   setStatus("Отправка файла…");
   setState("processing");
+  if (batch.length) updateQueue("Отправка…");
 
   const form = new FormData();
   form.append("file", state.file);
@@ -529,6 +601,7 @@ function startTranscribe() {
     pollJob(body.id);
   }).catch((err) => {
     if (state.status !== "processing") return;
+    if (advanceBatch(null, err.message || "Ошибка")) return;
     showError(err && err.message ? err.message : "Что-то пошло не так. Обновите страницу и повторите.");
   });
 }
@@ -541,6 +614,7 @@ function pollJob(jobId) {
       if (state.jobId === jobId) {
         rememberActive(null);
         removeFromHistory(jobId);
+        if (advanceBatch(null, "Запись недоступна")) return;
         showError("Запись больше недоступна на сервере.");
       }
       return null;
@@ -552,19 +626,22 @@ function pollJob(jobId) {
     if (!job) return;
     state.retries = 0;
     elements.progress.value = job.progress;
+    updateQueue(formatProgress(job.progress));
     if (job.status === "cancelled") {
       rememberActive(null);
       setState(state.file ? "ready" : "idle");
       pollHealth();
-      setStatus("Обработка отменена");
+      updateQueue("Отменено");
+      setStatus("Обработка отменена. Очередь приостановлена.");
       return;
     }
     if (job.status === "done") {
-      showResult(job.result);
+      if (!advanceBatch(job.result)) showResult(job.result);
       return;
     }
     if (job.status === "error") {
       rememberActive(null);
+      if (advanceBatch(null,job.error || "Ошибка")) return;
       showError(job.error || "Не удалось расшифровать запись. Попробуйте другой формат файла или повторите.");
       return;
     }
@@ -693,6 +770,7 @@ function showResult(result) {
   if (!ids.includes(state.jobId)) {
     sessionSet("recent", JSON.stringify([state.jobId, ...ids].slice(0, 20)));
   }
+  elements.format.hidden = false;
   elements.editor.hidden = true;
   elements["download-btn"].hidden = false;
   elements.draft.value = result.markdown;
@@ -723,6 +801,7 @@ function showResult(result) {
 
 elements.edit.addEventListener("click", () => {
   const edit = elements.editor.hidden;
+  elements.format.hidden = edit;
   elements.editor.hidden = !edit;
   elements["edit-tools"].hidden = edit;
   elements["name-fields"].hidden = true;
@@ -785,8 +864,7 @@ elements["pick-btn"].addEventListener("click", (event) => {
 });
 elements["file-input"].addEventListener("change", () => {
   if (isBusy(state.status)) return;
-  const file = elements["file-input"].files[0];
-  if (file && canLeave()) setFile(file);
+  chooseFiles(elements["file-input"].files);
 });
 elements.dropzone.addEventListener("click", event => {
   if (!isBusy(state.status) && !state.file && !event.target.closest("button, input")) openPicker();
@@ -802,8 +880,7 @@ elements.dropzone.addEventListener("drop", (event) => {
   elements.dropzone.classList.remove("drag");
   event.preventDefault();
   if (isBusy(state.status)) return;
-  const file = event.dataTransfer && event.dataTransfer.files[0];
-  if (file && canLeave()) setFile(file);
+  chooseFiles(event.dataTransfer?.files);
 });
 
 if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
@@ -816,7 +893,7 @@ if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
   elements["record-btn"].hidden = true;
 }
 
-elements["transcribe-btn"].addEventListener("click", startTranscribe);
+elements["transcribe-btn"].addEventListener("click", () => startTranscribe());
 elements["copy-btn"].addEventListener("click", () => {
   copyText(elements.editor.hidden ? state.result.text : elements.draft.value);
 });
@@ -837,7 +914,7 @@ function releasePage() {
 }
 window.addEventListener("pagehide", releasePage);
 window.addEventListener("beforeunload", (event) => {
-  if (state.dirty || state.status === "recording") {
+  if (state.dirty || state.status === "recording" || (batch.length && state.status === "processing")) {
     event.preventDefault();
     event.returnValue = true;
   }

@@ -13,3 +13,13 @@
 #relink { position: relative; overflow: hidden; cursor: pointer; }
 #link-file { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 #relink:focus-within { outline: var(--focus) solid var(--accent); }
+#queue { margin-top: var(--s5); }
+#queue .row { padding: var(--s3) 0; gap: var(--s3); overflow-wrap: anywhere; border-bottom: var(--line) solid var(--stroke); }
+#queue .row span:last-child { color: var(--secondary); font-size: var(--small); }
+#format { width: auto; max-width: 100%; }
+@media print {
+  header, #new, #status, #queue, #notice, #saved-path, .toolbar, .tools, #listening, #error { display: none !important; }
+  body, .panel, #result-text .current { background: white !important; color: black !important; border: 0 !important; }
+  #result-text .seek { color: black !important; background: transparent !important; }
+  .document { padding: 0; }
+}

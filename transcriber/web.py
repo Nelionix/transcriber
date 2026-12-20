@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, catalog, markdown
 from .config import Settings
+from .documents import FORMATS, Document
 from .engine import Engine
 from .jobs import BusyError, Job, JobManager
 from .service import Transcriber
@@ -83,6 +84,17 @@ def _static_path(name: str) -> pathlib.Path | None:
         return None
     path = _STATIC_DIR / name
     return path if path.is_file() else None
+
+
+async def _json_body(request: fastapi.Request, limit: int = 8 * 1024**2) -> bytearray:
+    if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+        raise fastapi.HTTPException(415, "Ожидался JSON")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise fastapi.HTTPException(413, "Слишком большой документ")
+        body.extend(chunk)
+    return body
 
 
 def create_app(
@@ -312,6 +324,17 @@ def create_app(
         if not begin_model(target, activate=activate):
             return JSONResponse({"error": "Дождитесь окончания текущей операции"}, status_code=409)
         return JSONResponse({"id": model, "precision": precision}, status_code=202)
+
+    @app.post("/api/export/{fmt}")
+    async def export(fmt: str, request: fastapi.Request) -> fastapi.Response:
+        if fmt not in FORMATS:
+            raise fastapi.HTTPException(400, "Неизвестный формат")
+        try:
+            document = Document.model_validate_json(await _json_body(request))
+            data = await asyncio.to_thread(document.export, fmt)
+        except ValueError as exc:
+            raise fastapi.HTTPException(400, "Проверьте текст и метки времени") from exc
+        return fastapi.Response(data, media_type="application/octet-stream")
 
     @app.post("/api/transcriptions")
     async def submit_job(request: fastapi.Request) -> fastapi.Response:

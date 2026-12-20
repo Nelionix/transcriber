@@ -14,6 +14,7 @@ from collections.abc import Sequence
 
 from . import __version__, catalog
 from .config import Settings
+from .documents import FORMATS, Document
 from .engine import Engine
 from .service import Transcriber, _title_from_filename
 from .storage import save_document
@@ -99,6 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Путь к файлу результата (один вход) или к папке (несколько входов)",
     )
+    files.add_argument("--format", choices=FORMATS, default="md", help="Формат результата")
     files.add_argument("--timestamps", action="store_true", help="Добавить метки времени к абзацам")
     speakers_group = files.add_mutually_exclusive_group()
     speakers_group.add_argument(
@@ -306,7 +308,7 @@ def _cmd_files(args: argparse.Namespace) -> int:
             try:
                 target = output
                 if dir_mode and output is not None:
-                    target = output / f"{_title_from_filename(path.name)}.md"
+                    target = output / f"{_title_from_filename(path.name)}.{args.format}"
                 if target is not None:
                     if target.exists() and any(
                         item.exists() and item.samefile(target) for item in inputs
@@ -333,7 +335,7 @@ def _cmd_files(args: argparse.Namespace) -> int:
                 transcript = transcriber.transcribe(
                     audio_bytes,
                     filename=path.name,
-                    save=target is None,
+                    save=target is None and args.format == "md",
                     speakers=_speakers_setting(args),
                     num_speakers=_num_speakers_setting(args),
                 )
@@ -342,9 +344,20 @@ def _cmd_files(args: argparse.Namespace) -> int:
                     catalog.remember(settings)
                     remembered = True
                 out_path = transcript.saved_path
-                if target is not None:
-                    out_path = save_document(target, transcript.markdown, overwrite=overwrite)
-                    written.add(target.resolve())
+                if target is not None or args.format != "md":
+                    data = (
+                        transcript.markdown
+                        if args.format == "md"
+                        else Document.from_transcript(transcript).export(args.format)
+                    )
+                    destination = target or settings.data_dir / f"{transcript.title}.{args.format}"
+                    out_path = save_document(
+                        destination,
+                        data,
+                        overwrite=overwrite and target is not None,
+                        unique=target is None,
+                    )
+                    written.add(out_path.resolve())
                 if transcript.speakers_note:
                     logger.warning("%s", transcript.speakers_note)
                 duration = transcript.duration_s

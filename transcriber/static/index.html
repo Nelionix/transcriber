@@ -41,7 +41,7 @@
       <div class="workspace">
         <div class="input-panel">
           <div id="dropzone">
-            <input id="file-input" type="file" accept="audio/*,video/*" hidden>
+            <input id="file-input" type="file" multiple accept="audio/*,video/*" hidden>
             <div class="art" aria-hidden="true">
               <svg id="waveform" viewBox="0 0 540 120"></svg>
               <span class="upload-mark"><svg aria-hidden="true"><use href="/static/icons.svg#upload"/></svg></span>
@@ -129,7 +129,13 @@
           <div class="actions">
             <button id="copy-btn"><svg aria-hidden="true"><use href="/static/icons.svg#copy"/></svg> Копировать</button>
             <button id="edit"><svg aria-hidden="true"><use href="/static/icons.svg#edit"/></svg> <span>Править Markdown</span></button>
-            <a id="download-btn" class="button primary" href="#" download><svg aria-hidden="true"><use href="/static/icons.svg#download"/></svg> Скачать .md</a>
+            <select id="format" aria-label="Формат выгрузки">
+              <option value="md">Markdown</option><option value="txt">TXT</option>
+              <option value="docx">DOCX</option><option value="json">JSON</option>
+              <option value="srt">SRT</option><option value="vtt">WebVTT</option>
+              <option value="pdf">PDF / Печать</option>
+            </select>
+            <a id="download-btn" class="button primary" href="#" download><svg aria-hidden="true"><use href="/static/icons.svg#download"/></svg> Скачать</a>
             <button id="export" class="primary" hidden><svg aria-hidden="true"><use href="/static/icons.svg#download"/></svg> Скачать правки</button>
           </div>
         </div>
@@ -157,6 +163,10 @@
         </div>
       </div>
       <p id="saved-path" class="caption"></p>
+    </section>
+    <section class="panel" id="queue" hidden>
+      <h2>Очередь файлов</h2>
+      <div id="queue-list"></div>
     </section>
     <p id="status" role="status"></p>
     <p id="error" hidden role="alert"></p>

@@ -45,13 +45,15 @@ def _publish_new(tmp: Path, target: Path) -> None:
         raise OSError(code, os.strerror(code), target)
 
 
-def save_document(path: Path, text: str, *, overwrite: bool = False, unique: bool = False) -> Path:
+def save_document(
+    path: Path, text: str | bytes, *, overwrite: bool = False, unique: bool = False
+) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{secrets.token_hex(12)}.tmp"
     fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(text.encode("utf-8") if isinstance(text, str) else text)
             handle.flush()
             os.fsync(handle.fileno())
         target = path

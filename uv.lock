@@ -794,13 +794,14 @@ wheels = [
 
 [[package]]
 name = "transcriber"
-version = "1.4.0"
+version = "1.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "onnx-asr", extra = ["cpu", "hub"] },
+    { name = "pydantic" },
     { name = "python-multipart" },
     { name = "sherpa-onnx" },
     { name = "uvicorn" },
@@ -811,6 +812,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "numpy" },
     { name = "onnx-asr", extras = ["cpu", "hub"], specifier = ">=0.13,<0.14" },
+    { name = "pydantic", specifier = ">=2.7,<3" },
     { name = "python-multipart", specifier = ">=0.0.32" },
     { name = "sherpa-onnx", specifier = ">=2.0,<3" },
     { name = "uvicorn", specifier = ">=0.30" },
