@@ -36,6 +36,7 @@ function documentChanged() {
   doc.markdown = "# " + doc.title + "\n\n" + lines(true).join("\n\n") + "\n";
   if (doc.rawDraft == null) ui.draft.value = doc.markdown;
   ui["edit-state"].textContent = "Есть правки · Ctrl+S для скачивания";
+  autoSave();
 }
 
 function saveBlob(data, name) {

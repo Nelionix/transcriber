@@ -23,3 +23,15 @@
   #result-text .seek { color: black !important; background: transparent !important; }
   .document { padding: 0; }
 }
+#queue { padding: var(--panel-pad); }
+#search { flex: 1 1 18rem; }
+#library { margin: var(--s5) 0; overflow-wrap: anywhere; }
+.section-gap { margin-top: var(--s8); }
+.library-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); border-top: var(--line) solid var(--stroke); padding: var(--s3) 0; }
+.library-row button:nth-child(2) { flex: 1; border: 0; min-width: 7rem; text-align: left; justify-content: flex-start; }
+.library-row [aria-pressed=true] { color: var(--accent); background: var(--tint); }
+#extensions, .drawer { margin-top: var(--s5); border-block: var(--line) solid var(--stroke); }
+details > summary { cursor: pointer; color: var(--accent); padding: var(--s3) 0; font-weight: var(--strong); }
+details[open] { padding-bottom: var(--s4); }
+details + details { border-top: var(--line) solid var(--stroke); }
+@media print { #extensions { display: none; } }

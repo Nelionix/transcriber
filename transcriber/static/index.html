@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/editor.css">
   <script defer src="/static/app.js"></script>
   <script defer src="/static/editor.js"></script>
+  <script defer src="/static/library.js"></script>
 </head>
 <body data-state="idle">
   <header>
@@ -19,7 +20,7 @@
       <nav aria-label="Разделы">
         <button data-view="studio" aria-current="page"><svg aria-hidden="true"><use href="/static/icons.svg#wave"/></svg> Расшифровка</button>
         <button data-view="models"><svg aria-hidden="true"><use href="/static/icons.svg#layers"/></svg> Модели</button>
-        <button data-view="history"><svg aria-hidden="true"><use href="/static/icons.svg#clock"/></svg> История</button>
+        <button data-view="history"><svg aria-hidden="true"><use href="/static/icons.svg#clock"/></svg> Библиотека</button>
       </nav>
       <div class="utilities">
         <span class="health"><svg aria-hidden="true"><use href="/static/icons.svg#ok"/></svg><span id="model-status" role="status">Подключение…</span></span>
@@ -112,7 +113,19 @@
     </section>
     <section id="recent" class="view" hidden>
       <div class="heading">
-        <h1 tabindex="-1">История вкладки</h1>
+        <h1 tabindex="-1">Библиотека</h1>
+      </div>
+      <section class="panel document">
+        <h2>В этом браузере</h2>
+        <div class="tools">
+          <input type="search" id="search" placeholder="Поиск по названию и тексту" aria-label="Поиск по библиотеке">
+          <label><input id="favorites" type="checkbox"> Только избранное</label>
+        </div>
+        <div id="library"></div>
+        <p class="hint">Аудио не сохраняется. Очистка данных сайта удалит эту библиотеку.</p>
+      </section>
+      <div class="heading section-gap">
+        <h2>История вкладки</h2>
         <button id="forget">Очистить список</button>
       </div>
       <div class="panel" id="history"></div>
@@ -150,11 +163,24 @@
         </div>
         <div class="tools" id="edit-tools">
           <button id="inline-edit" aria-pressed="false">Править реплики</button>
+          <button id="keep">В библиотеку</button>
           <button id="names" hidden>Имена говорящих</button>
           <label id="relink" class="button" hidden>Подключить аудио<input type="file" id="link-file" accept="audio/*,video/*"></label>
           <span id="edit-state" class="hint"></span>
         </div>
         <div class="tools" id="name-fields" hidden></div>
+        <div id="extensions">
+          <details id="lexicon">
+            <summary>Словарь</summary>
+            <p class="hint">По одной замене на строку. Учитываются границы слов, регистр не важен.</p>
+            <textarea id="dictionary" rows="3" maxlength="16000" aria-label="Правила словаря" placeholder="гига ам => GigaAM"></textarea>
+            <div class="tools">
+              <button id="apply-dictionary" class="primary">Применить к репликам</button>
+              <button id="save-dictionary">Запомнить словарь</button>
+              <span class="hint" id="dictionary-status" role="status"></span>
+            </div>
+          </details>
+        </div>
         <p id="notice" role="status" hidden></p>
         <div id="result-text"></div>
         <div id="editor" hidden>

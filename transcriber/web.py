@@ -24,7 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, catalog, markdown
 from .config import Settings
-from .documents import FORMATS, Document
+from .documents import FORMATS, Document, Replacement
 from .engine import Engine
 from .jobs import BusyError, Job, JobManager
 from .service import Transcriber
@@ -324,6 +324,18 @@ def create_app(
         if not begin_model(target, activate=activate):
             return JSONResponse({"error": "Дождитесь окончания текущей операции"}, status_code=409)
         return JSONResponse({"id": model, "precision": precision}, status_code=202)
+
+    @app.post("/api/replace")
+    async def replace_terms(request: fastapi.Request) -> fastapi.Response:
+        try:
+            change = Replacement.model_validate_json(await _json_body(request))
+        except ValueError as exc:
+            raise fastapi.HTTPException(400, "Проверьте документ") from exc
+        try:
+            await asyncio.to_thread(change.document.replace_terms, change.rules)
+        except ValueError as exc:
+            raise fastapi.HTTPException(400, str(exc)) from exc
+        return JSONResponse(change.document.model_dump())
 
     @app.post("/api/export/{fmt}")
     async def export(fmt: str, request: fastapi.Request) -> fastapi.Response:

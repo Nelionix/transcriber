@@ -16,6 +16,7 @@ from . import __version__, catalog
 from .config import Settings
 from .documents import FORMATS, Document
 from .engine import Engine
+from .rules import dictionary
 from .service import Transcriber, _title_from_filename
 from .storage import save_document
 
@@ -100,6 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Путь к файлу результата (один вход) или к папке (несколько входов)",
     )
+    files.add_argument("--dictionary", type=pathlib.Path, help="Словарь замен в UTF-8")
     files.add_argument("--format", choices=FORMATS, default="md", help="Формат результата")
     files.add_argument("--timestamps", action="store_true", help="Добавить метки времени к абзацам")
     speakers_group = files.add_mutually_exclusive_group()
@@ -294,6 +296,13 @@ def _cmd_files(args: argparse.Namespace) -> int:
     engine = Engine(settings)
     transcriber = Transcriber(settings, engine=engine)
     inputs = [pathlib.Path(p) for p in args.inputs]
+    try:
+        rules = args.dictionary.read_text(encoding="utf-8-sig") if args.dictionary else ""
+        dictionary(rules)
+    except (OSError, ValueError) as exc:
+        logger.error("Ошибка словаря: %s", exc)
+        return 1
+    original = args.format == "md" and not rules
     multiple = len(inputs) > 1
     overwrite = getattr(args, "overwrite", False)
     output = pathlib.Path(args.output) if args.output else None
@@ -335,7 +344,7 @@ def _cmd_files(args: argparse.Namespace) -> int:
                 transcript = transcriber.transcribe(
                     audio_bytes,
                     filename=path.name,
-                    save=target is None and args.format == "md",
+                    save=target is None and original,
                     speakers=_speakers_setting(args),
                     num_speakers=_num_speakers_setting(args),
                 )
@@ -344,12 +353,12 @@ def _cmd_files(args: argparse.Namespace) -> int:
                     catalog.remember(settings)
                     remembered = True
                 out_path = transcript.saved_path
-                if target is not None or args.format != "md":
-                    data = (
-                        transcript.markdown
-                        if args.format == "md"
-                        else Document.from_transcript(transcript).export(args.format)
-                    )
+                if target is not None or not original:
+                    data: str | bytes = transcript.markdown
+                    if not original:
+                        document = Document.from_transcript(transcript)
+                        document.replace_terms(rules)
+                        data = document.export(args.format)
                     destination = target or settings.data_dir / f"{transcript.title}.{args.format}"
                     out_path = save_document(
                         destination,

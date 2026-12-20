@@ -78,7 +78,7 @@ function showView(view) {
   }
   elements.queue.hidden = !batch.length || !["result","studio"].includes(view);
   if (view === "models") refreshModels();
-  if (view === "history") renderHistory();
+  if (view === "history") { renderHistory(); showLibrary(); }
   if (view !== "result") audio.pause();
   page.querySelector("h1").focus({preventScroll: true});
   document.title = "Transcriber · " + page.querySelector("h1").textContent;
@@ -724,7 +724,7 @@ function removeFromHistory(id) {
   sessionSet("recent", JSON.stringify(recentJobs().filter((item) => item !== id)));
 }
 
-function restore(id) {
+async function restore(id) {
   if (!id || !/^[\w-]+$/.test(id) || isBusy(state.status) || !canLeave()) return;
   releaseFile();
   state.result = null;
@@ -736,6 +736,10 @@ function restore(id) {
   elements.progress.value = 0;
   setState("processing");
   setStatus("Получаем результат…");
+  try {
+    const saved = await library("get", id);
+    if (saved) return showResult(saved.doc);
+  } catch { /* История работает и без IndexedDB. */ }
   pollJob(id);
 }
 
@@ -773,7 +777,10 @@ function showResult(result) {
   elements.format.hidden = false;
   elements.editor.hidden = true;
   elements["download-btn"].hidden = false;
-  elements.draft.value = result.markdown;
+  elements.draft.value = result.rawDraft ?? result.markdown;
+  state.dirty = false;
+  updateLibraryButton();
+  elements.extensions.hidden = false;
   elements.edit.querySelector("span").textContent = "Править Markdown";
   elements["result-title"].textContent = result.title;
   const container = elements["result-text"];
@@ -801,6 +808,7 @@ function showResult(result) {
 
 elements.edit.addEventListener("click", () => {
   const edit = elements.editor.hidden;
+  elements.extensions.hidden = edit;
   elements.format.hidden = edit;
   elements.editor.hidden = !edit;
   elements["edit-tools"].hidden = edit;
@@ -814,6 +822,7 @@ elements.edit.addEventListener("click", () => {
 elements.draft.addEventListener("input", () => {
   state.dirty = state.result.rawDirty = true;
   state.result.rawDraft = elements.draft.value;
+  autoSave();
 });
 elements.export.addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([elements.draft.value], { type: "text/markdown" }));
@@ -933,4 +942,4 @@ window.addEventListener("error", () => {
 pollHealth();
 updateControls("idle");
 const initialJob = sessionGet("active");
-if (initialJob) restore(initialJob);
+if (initialJob) window.addEventListener("DOMContentLoaded", () => restore(initialJob));

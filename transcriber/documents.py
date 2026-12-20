@@ -11,6 +11,7 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .markdown import format_timestamp
+from .rules import dictionary
 from .service import Transcript
 
 FORMATS = ("md", "txt", "json", "docx", "srt", "vtt")
@@ -50,6 +51,11 @@ class Document(BaseModel):
             )
         return cls(title=result.title, timestamps=result.timestamps, paragraphs=paragraphs)
 
+    def replace_terms(self, rules: str) -> None:
+        apply = dictionary(rules)
+        for p in self.paragraphs:
+            p.text = apply(p.text)
+
     def export(self, fmt: str) -> str | bytes:
         if fmt == "json":
             return self.model_dump_json(indent=2) + "\n"
@@ -63,6 +69,11 @@ class Document(BaseModel):
         elif fmt != "txt":
             raise ValueError("Неизвестный формат")
         return "\n\n".join(lines) + "\n"
+
+
+class Replacement(BaseModel):
+    document: Document
+    rules: str = Field(max_length=16000)
 
 
 def _time(ms: int, vtt: bool) -> str:
