@@ -9,11 +9,11 @@ import os
 import pathlib
 import secrets
 import threading
-import time
 import typing
 import webbrowser
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from urllib.parse import quote, urlsplit
 
 import fastapi
@@ -22,9 +22,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__, markdown
+from . import __version__, catalog, markdown
 from .config import Settings
-from .engine import Engine, EngineError
+from .engine import Engine
 from .jobs import BusyError, Job, JobManager
 from .service import Transcriber
 from .upload import TooLarge, read_upload
@@ -37,6 +37,8 @@ _MEDIA_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
 }
 _TIMESTAMP_VALUES = {"true": True, "1": True, "on": True, "false": False, "0": False, "off": False}
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -122,21 +124,58 @@ def create_app(
     authorization = b"Basic " + base64.b64encode(f"transcriber:{password}".encode())
     manager = JobManager(transcriber, max_upload_bytes=settings.max_upload_bytes)
 
+    transfer: dict[str, object] | None = None
+    model_error: str | None = None
+
+    def begin_model(target: Settings, *, activate: bool, startup: bool = False) -> bool:
+        """Один и тот же шлюз для старта, выбора модели и приёма записи."""
+        nonlocal transfer, model_error
+        if not gate.acquire(blocking=False):
+            return False
+        if manager.busy:
+            gate.release()
+            return False
+        model_error = None
+        transfer = {"id": target.model, "precision": target.precision, "activate": activate}
+
+        def report(done: int, total: int) -> None:
+            if transfer is not None:
+                transfer.update(done=done, total=total)
+
+        def prepare() -> None:
+            nonlocal settings, engine, transfer, model_error
+            try:
+                if not activate:
+                    catalog.ensure_weights(target, report)
+                    return
+                candidate = engine if startup else Engine(target, progress=report)
+                assert candidate is not None
+                if startup:
+                    candidate.progress = report
+                candidate.warm_up()
+                if not startup:
+                    transcriber.activate(target, candidate)
+                    settings, engine = target, candidate
+                    app.state.settings, app.state.engine = settings, engine
+                if not catalog.remember(target):
+                    model_error = "Модель работает, но сохранить выбор в папке models не удалось."
+            except Exception:
+                logger.exception("Ошибка подготовки %s (%s)", target.model, target.precision)
+                model_error = (
+                    f"Не удалось подготовить {target.model} ({target.precision.upper()}). "
+                    "Проверьте сеть, свободное место и журнал сервера."
+                )
+            finally:
+                transfer = None
+                gate.release()
+
+        threading.Thread(target=prepare, daemon=True, name="transcriber-model").start()
+        return True
+
     @asynccontextmanager
     async def lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
         if start_model_loading:
-
-            def warm() -> None:
-                """Загрузить модели в фоновом потоке и сообщить о готовности."""
-                started = time.monotonic()
-                try:
-                    engine.warm_up()
-                except EngineError as exc:
-                    logger.error("Не удалось загрузить модель: %s", exc)
-                else:
-                    logger.info("Модель готова за %.0f с", time.monotonic() - started)
-
-            threading.Thread(target=warm, daemon=True, name="transcriber-warmup").start()
+            begin_model(settings, activate=True, startup=True)
             logger.info("Сервер запущен на http://%s:%d", settings.host, settings.port)
         yield
         # Дожидаемся выполняющегося задания в пределах отпущенного времени:
@@ -223,7 +262,9 @@ def create_app(
         return {
             "status": "ok",
             "ready": engine.ready,
-            "loading": engine.loading,
+            "loading": transfer is not None or engine.loading,
+            "transfer": transfer,
+            "model_error": model_error,
             "model": {
                 "id": settings.model,
                 "label": markdown.model_label(settings.model, settings.precision),
@@ -246,6 +287,31 @@ def create_app(
             "busy": manager.busy or gate.locked(),
             "version": __version__,
         }
+
+    @app.get("/api/models")
+    def list_models() -> list[dict[str, object]]:
+        return [
+            {
+                "id": item.id,
+                "title": item.title,
+                "description": item.description,
+                "version": item.version,
+                "source": item.source,
+                "variants": list(item.variants(settings.models_dir)),
+            }
+            for item in catalog.MODELS.values()
+        ]
+
+    @app.post("/api/models/{model}/{precision}")
+    def prepare_model(model: str, precision: str, activate: bool = True) -> fastapi.Response:
+        try:
+            catalog.selected(model, precision)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        target = replace(settings, model=model, precision=precision)
+        if not begin_model(target, activate=activate):
+            return JSONResponse({"error": "Дождитесь окончания текущей операции"}, status_code=409)
+        return JSONResponse({"id": model, "precision": precision}, status_code=202)
 
     @app.post("/api/transcriptions")
     async def submit_job(request: fastapi.Request) -> fastapi.Response:
@@ -274,6 +340,11 @@ def create_app(
             return JSONResponse({"error": str(exc)}, status_code=413)
         except (ValueError, UnicodeError, LookupError):
             return JSONResponse({"error": "Неверный формат запроса"}, status_code=400)
+        if (fields.get("model", settings.model), fields.get("precision", settings.precision)) != (
+            settings.model,
+            settings.precision,
+        ):
+            return JSONResponse({"error": "Модель изменилась. Проверьте выбор."}, status_code=409)
         if not upload_filename:
             return JSONResponse({"error": "Файл не передан"}, status_code=400)
         if not audio_bytes:

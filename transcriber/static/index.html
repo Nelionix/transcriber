@@ -3,113 +3,146 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Транскрибация русской речи в Markdown локально на этом компьютере">
-  <title>Транскрибация</title>
+  <meta name="description" content="Локальная расшифровка русской речи в Markdown с GigaAM">
+  <title>Transcriber · Расшифровка</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
 </head>
 <body data-state="idle">
-  <main class="page">
-    <header class="header">
-      <h1>Транскрибация</h1>
-      <p class="hint">Загрузите файл или запишите голос. Звук обрабатывается на компьютере с сервером.</p>
-    </header>
-
-    <div id="recent" hidden>
-      <label for="history">В этой вкладке</label>
-      <select id="history" aria-label="Последние расшифровки"></select>
-      <button id="forget" type="button">Очистить список</button>
+  <header>
+    <div class="wrap bar">
+      <div class="brand"><svg aria-hidden="true" viewBox="0 0 36 36"><path d="M4 16v6m7-12v17m7-23v28m7-20v12m7-9v5"/></svg>Transcriber</div>
+      <nav aria-label="Разделы">
+        <button data-view="studio" aria-current="page"><svg aria-hidden="true"><use href="/static/icons.svg#wave"/></svg> Расшифровка</button>
+        <button data-view="models"><svg aria-hidden="true"><use href="/static/icons.svg#layers"/></svg> Модели</button>
+        <button data-view="history"><svg aria-hidden="true"><use href="/static/icons.svg#clock"/></svg> История</button>
+      </nav>
+      <div class="utilities">
+        <span class="health"><svg aria-hidden="true"><use href="/static/icons.svg#ok"/></svg><span id="model-status" role="status">Подключение…</span></span>
+        <button class="icon" id="theme" aria-label="Сменить тему"><svg aria-hidden="true"><use href="/static/icons.svg#moon"/></svg> <svg aria-hidden="true"><use href="/static/icons.svg#sun"/></svg></button>
+      </div>
     </div>
-
-    <section id="dropzone" class="dropzone" role="button" tabindex="0"
-             aria-label="Выбрать аудиофайл: перетащите или нажмите">
-      <input id="file-input" type="file" accept="audio/*,video/*" hidden>
-      <p class="dropzone-hint">Перетащите аудиофайл сюда или нажмите, чтобы выбрать</p>
-      <div class="actions">
-        <button id="pick-btn" type="button">Выбрать файл</button>
-        <button id="record-btn" type="button">Записать с микрофона</button>
+  </header>
+  <main class="wrap">
+    <aside id="transfer" hidden>
+      <span id="transfer-text" role="status"></span>
+      <progress id="transfer-progress" aria-label="Подготовка модели"></progress>
+    </aside>
+    <p id="model-error" role="alert" hidden></p>
+    <section id="studio" class="view">
+      <div class="heading">
+        <h1 tabindex="-1">Новая расшифровка</h1>
+        <p class="privacy"><svg aria-hidden="true"><use href="/static/icons.svg#lock"/></svg> <span id="location">Обработка на сервере</span></p>
+      </div>
+      <div class="workspace">
+        <div class="input-panel">
+          <div id="dropzone">
+            <input id="file-input" type="file" accept="audio/*,video/*" hidden>
+            <div class="art" aria-hidden="true">
+              <svg id="waveform" viewBox="0 0 540 120"></svg>
+              <span class="upload-mark"><svg aria-hidden="true"><use href="/static/icons.svg#upload"/></svg></span>
+            </div>
+            <div id="empty">
+              <h2>Перетащите файл сюда</h2>
+              <p>MP3, WAV, M4A, OGG, FLAC, MP4 <span id="limit"></span></p>
+            </div>
+            <div id="preview" hidden>
+              <h2 id="file-name"></h2>
+              <p id="file-size"></p>
+              <div id="player-slot"><audio id="preview-audio" controls aria-label="Исходная запись"></audio></div>
+            </div>
+            <div class="actions" id="sources">
+              <button id="pick-btn" class="primary"><svg aria-hidden="true"><use href="/static/icons.svg#folder"/></svg> <span>Выбрать файл</span></button>
+              <button id="record-btn"><svg aria-hidden="true"><use href="/static/icons.svg#mic"/></svg> Записать с микрофона</button>
+            </div>
+            <div id="record-block" hidden>
+              <p id="record-timer">00:00</p>
+              <button id="stop-btn"><svg aria-hidden="true"><use href="/static/icons.svg#mic"/></svg> Остановить запись</button>
+            </div>
+          </div>
+          <div id="progress-block" hidden>
+            <progress aria-label="Ход обработки" id="progress" max="1" value="0"></progress>
+            <button id="cancel" disabled>Отменить обработку</button>
+          </div>
+        </div>
+        <section class="panel settings">
+          <h2><svg aria-hidden="true"><use href="/static/icons.svg#sliders"/></svg> Настройки</h2>
+          <div class="field">
+            <span id="model-caption">Модель распознавания</span>
+            <button id="model-select" aria-labelledby="model-caption model-name precision">
+              <svg aria-hidden="true"><use href="/static/icons.svg#layers"/></svg> <span id="model-name">Выбрать модель</span> <span id="precision"></span> <svg aria-hidden="true"><use href="/static/icons.svg#right"/></svg>
+            </button>
+          </div>
+          <div class="row"><label for="vad-select">Детектор речи</label><select id="vad-select"></select></div>
+          <div class="options">
+            <label>Разделять говорящих <input type="checkbox" role="switch" id="speakers"></label>
+            <div class="row" id="count-row">
+              <label for="num-speakers">Число говорящих</label>
+              <select id="num-speakers"><option value="auto">Авто</option></select>
+            </div>
+            <label>Метки времени <input type="checkbox" role="switch" id="timestamps"></label>
+            <label>Сохранить .md на сервере <input type="checkbox" role="switch" id="save" checked></label>
+          </div>
+          <button id="transcribe-btn" class="primary" disabled><svg aria-hidden="true"><use href="/static/icons.svg#wave"/></svg> Расшифровать</button>
+        </section>
       </div>
     </section>
-
-    <section id="record-block" class="record-block">
-      <p id="record-timer" class="record-timer">00:00</p>
-      <p class="hint">Говорите в микрофон и нажмите «Остановить запись», когда закончите</p>
-      <div class="actions">
-        <button id="stop-btn" type="button">Остановить запись</button>
+    <section id="models" class="view" hidden>
+      <div class="heading">
+        <h1 tabindex="-1">Модели GigaAM</h1>
+        <div class="segmented" role="group" aria-label="Версия GigaAM">
+          <button data-version="v4" aria-pressed="true">GigaAM v4</button>
+          <button data-version="v3" aria-pressed="false">GigaAM v3</button>
+        </div>
+      </div>
+      <div class="panel library">
+        <div class="model-row column-head" aria-hidden="true">
+          <span>Модель</span><span>Точность</span><span>Размер</span><span></span>
+        </div>
+        <div id="model-list"></div>
+      </div>
+      <div class="sources">
+        <p>Сборки ONNX для onnx-asr от <a id="weights-link" target="_blank" rel="noopener">istupakov</a> · Проверка SHA‑256</p>
+        <p>FP32 сохраняет полную точность. INT8 занимает меньше всего места.</p>
       </div>
     </section>
-
-    <section id="preview" class="preview">
-      <audio id="preview-audio" controls></audio>
-      <span id="file-name" class="file-name"></span>
+    <section id="recent" class="view" hidden>
+      <div class="heading">
+        <h1 tabindex="-1">История вкладки</h1>
+        <button id="forget">Очистить список</button>
+      </div>
+      <div class="panel" id="history"></div>
+      <p class="caption">Доступны до 20 последних результатов до перезапуска сервера. Очистка списка сохраняет файлы на диске.</p>
     </section>
-
-    <section class="settings">
-      <div class="field">
-        <label for="vad-select">Детекция речи</label>
-        <select id="vad-select"></select>
+    <section id="result" class="view" hidden>
+      <div class="heading">
+        <h1 id="result-title" tabindex="-1"></h1>
+        <button id="new"><svg aria-hidden="true"><use href="/static/icons.svg#plus"/></svg> Новая расшифровка</button>
       </div>
-      <div class="field field-checkbox">
-        <input type="checkbox" id="speakers">
-        <label for="speakers">Распознавать говорящих</label>
+      <div class="panel document">
+        <div class="row toolbar">
+          <div class="meta"><span id="duration"></span><span id="speakers-count"></span><span id="result-model"></span></div>
+          <div class="actions">
+            <button id="copy-btn"><svg aria-hidden="true"><use href="/static/icons.svg#copy"/></svg> Копировать</button>
+            <button id="edit"><svg aria-hidden="true"><use href="/static/icons.svg#edit"/></svg> <span>Править Markdown</span></button>
+            <a id="download-btn" class="button primary" href="#" download><svg aria-hidden="true"><use href="/static/icons.svg#download"/></svg> Скачать .md</a>
+            <button id="export" class="primary" hidden><svg aria-hidden="true"><use href="/static/icons.svg#download"/></svg> Скачать правки</button>
+          </div>
+        </div>
+        <div id="result-player"></div>
+        <p id="notice" role="status" hidden></p>
+        <div id="result-text"></div>
+        <div id="editor" hidden>
+          <label for="draft">Правки сохранятся в скачанной копии Markdown</label>
+          <textarea id="draft" rows="14" spellcheck="true"></textarea>
+        </div>
       </div>
-      <div class="field">
-        <label for="num-speakers">Число говорящих</label>
-        <select id="num-speakers">
-          <option value="auto">автоматически</option>
-          <option value="1">1</option>
-          <option value="2">2</option>
-          <option value="3">3</option>
-          <option value="4">4</option>
-          <option value="5">5</option>
-          <option value="6">6</option>
-          <option value="7">7</option>
-          <option value="8">8</option>
-          <option value="9">9</option>
-          <option value="10">10</option>
-        </select>
-      </div>
-      <div class="field field-checkbox">
-        <input type="checkbox" id="timestamps">
-        <label for="timestamps">Добавлять метки времени</label>
-      </div>
-      <div class="field field-checkbox">
-        <input type="checkbox" id="save" checked>
-        <label for="save">Сохранить .md на сервере</label>
-      </div>
-      <p id="model-status" class="model-status">Модель загружается…</p>
+      <p id="saved-path" class="caption"></p>
     </section>
-
-    <div class="actions main-action">
-      <button id="transcribe-btn" type="button" disabled>Транскрибировать</button>
-    </div>
-
-    <section id="progress-block" class="progress-block">
-      <progress aria-label="Ход обработки" id="progress" max="1" value="0"></progress>
-      <button type="button" id="cancel" disabled>Отменить обработку</button>
-    </section>
-    <p id="status" role="status" aria-live="polite"></p>
-
-    <section id="result" class="result">
-      <h2 id="result-title"></h2>
-      <p id="notice" role="status" hidden></p>
-      <p id="speakers-count" class="speakers-count" hidden></p>
-      <div id="result-text"></div>
-      <div id="editor" hidden>
-        <label for="draft">Правки сохранятся в скачанной копии Markdown</label>
-        <textarea id="draft" rows="14" spellcheck="true"></textarea>
-        <button id="export" type="button">Скачать правки</button>
-      </div>
-      <p id="saved-path" class="saved-path"></p>
-      <div class="actions">
-        <button id="copy-btn" type="button">Копировать</button>
-        <button id="edit" type="button">Править Markdown</button>
-        <a id="download-btn" class="button" href="#" download>Скачать .md</a>
-      </div>
-    </section>
-
-    <section id="error" hidden class="error" role="alert"></section>
+    <p id="status" role="status"></p>
+    <p id="error" hidden role="alert"></p>
   </main>
-  <script src="/static/app.js"></script>
 </body>
 </html>

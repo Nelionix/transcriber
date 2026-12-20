@@ -1,0 +1,96 @@
+/* Transcriber · дизайн-система. Компоненты используют роли, общие для обеих тем. */
+@font-face {
+  font-family: Manrope; /* ds-allow-hardcode: @font-face требует имя шрифта. */
+  src: url("manrope-latin-wght-normal.woff2") format("woff2");
+  font-display: swap;
+  font-weight: 200 800;
+}
+@font-face {
+  font-family: Manrope; /* ds-allow-hardcode: @font-face требует имя шрифта. */
+  src: url("manrope-cyrillic-wght-normal.woff2") format("woff2");
+  font-display: swap;
+  font-weight: 200 800;
+  unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+}
+:root {
+  color-scheme: light;
+  --canvas: #f6f7fb;
+  --surface: #ffffff;
+  --ink: #191b2e;
+  --secondary: #596077;
+  --stroke: #dfe1ea;
+  --control: #83899e;
+  --subtle: #eff0f6;
+  --accent: #6042d9;
+  --on-accent: #ffffff;
+  --hover: #5030c5;
+  --tint: #eeebff;
+  --drop: #fcfbff;
+  --dash: #b7acf2;
+  --wave: #9077ed;
+  --ok: #137350;
+  --error: #b52e41;
+  --error-bg: #fff0ef;
+  --inactive: #dfdff0;
+  --on-inactive: #60617b;
+  /* Типографика. Заголовок страницы, раздел, элемент, текст, подпись. */
+  --font: Manrope, system-ui, sans-serif;
+  --title: clamp(1.625rem, 3.2vw, 2.25rem);
+  --section: 1.25rem;
+  --item: 1.0625rem;
+  --body: .9375rem;
+  --small: .875rem;
+  --label: .8125rem;
+  --regular: 500;
+  --medium: 600;
+  --strong: 700;
+  /* Шаг 4, контрольные размеры и радиусы. */
+  --s1: .25rem;
+  --s2: .5rem;
+  --s3: .75rem;
+  --s4: 1rem;
+  --s5: 1.25rem;
+  --s6: 1.5rem;
+  --s7: 1.75rem;
+  --s8: 2rem;
+  --s10: 2.5rem;
+  --s12: 3rem;
+  --s14: 3.5rem;
+  --s18: 4.5rem;
+  --target: 2.75rem;
+  --line: 1px;
+  --focus: 2px;
+  --radius-sm: .5rem;
+  --radius: .6875rem;
+  --radius-lg: 1.25rem;
+  --round: 50%;
+  --max-width: 70rem;
+  --gutter: clamp(1rem, 4vw, 3rem);
+  --panel-pad: clamp(1.25rem, 2.5vw, 2rem);
+  --fast: 140ms;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #12131b;
+  --surface: #1c1e2b;
+  --ink: #f3f3fb;
+  --secondary: #b3b6cd;
+  --stroke: #343749;
+  --control: #6f7590;
+  --subtle: #2a2d40;
+  --accent: #b4a1ff;
+  --on-accent: #201443;
+  --hover: #c4b5ff;
+  --tint: #373058;
+  --drop: #1c1c2d;
+  --dash: #645693;
+  --wave: #9479f7;
+  --ok: #64d9ad;
+  --error: #ffa8ad;
+  --error-bg: #40202c;
+  --inactive: #33334d;
+  --on-inactive: #b5b4ce;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --fast: 0s; }
+}

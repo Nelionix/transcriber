@@ -4,14 +4,10 @@ from __future__ import annotations
 
 import datetime
 
+from .catalog import MODELS
 from .paragraphs import Paragraph
 
-_MODEL_LABELS = {
-    "gigaam-v3-e2e-rnnt": "GigaAM v3 E2E RNN-T",
-    "gigaam-v3-e2e-ctc": "GigaAM v3 E2E CTC",
-    "gigaam-v3-ctc": "GigaAM v3 CTC",
-    "gigaam-v3-rnnt": "GigaAM v3 RNN-T",
-}
+_MODEL_LABELS = {item.id: item.title for item in MODELS.values()}
 
 _VAD_LABELS = {
     "silero-vad": "Silero VAD",
@@ -33,7 +29,7 @@ def format_timestamp(seconds: float) -> str:
 
 
 def model_label(model_id: str, precision: str) -> str:
-    """Человекочитаемое название модели с точностью (FP32/INT8)."""
+    """Человекочитаемое название модели с точностью (FP32/FP16/INT8)."""
     base = _MODEL_LABELS.get(model_id, model_id)
     return f"{base} ({precision.upper()})"
 

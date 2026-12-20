@@ -1,0 +1,167 @@
+"""Штатные сборки GigaAM для onnx-asr. Источники и SHA-256 закреплены в weights.json."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import tempfile
+import urllib.request
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from .config import Settings
+from .storage import save_document
+
+Progress = Callable[[int, int], None]
+_RELEASES = json.loads(Path(__file__).with_name("weights.json").read_text(encoding="utf-8"))
+_LAST = "last-model.json"
+_TYPES = {
+    "e2e-rnnt": (
+        "E2E RNN-T",
+        "Учитывает контекст фразы, расставляет знаки препинания и заглавные буквы.",
+    ),
+    "e2e-ctc": ("E2E CTC", "Текст с пунктуацией и заглавными буквами за один проход."),
+    "rnnt": (
+        "RNN-T",
+        "Учитывает контекст фразы. Выдаёт текст без пунктуации для дальнейшей обработки.",
+    ),
+    "ctc": ("CTC", "Распознаёт слова за один проход без пунктуации и оформления."),
+}
+
+
+@dataclass(frozen=True)
+class Model:
+    version: str
+    kind: str
+
+    @property
+    def id(self) -> str:
+        return f"gigaam-{self.version}-{self.kind}"
+
+    @property
+    def title(self) -> str:
+        return f"GigaAM {self.version} {_TYPES[self.kind][0]}"
+
+    @property
+    def description(self) -> str:
+        return _TYPES[self.kind][1]
+
+    @property
+    def precisions(self) -> tuple[str, ...]:
+        return ("fp32", "fp16", "int8") if self.version == "v4" else ("fp32", "int8")
+
+    @property
+    def source(self) -> str:
+        release = _RELEASES[self.version]
+        return f"{release['source']}/tree/{release['revision']}"
+
+    def files(self, precision: str) -> dict[str, tuple[int, str]]:
+        suffix = ".onnx" if precision == "fp32" else f".{precision}.onnx"
+        # v4 объединяет обе головы CTC и использует общий кодировщик RNN-T.
+        if self.version == "v4":
+            prefix = "v4_" + self.kind.split("-")[-1]
+            head = prefix + ("_e2e" if self.kind.startswith("e2e") else "")
+            vocab = head
+        else:
+            prefix = head = "v3_" + self.kind.replace("-", "_")
+            vocab = head if self.kind.startswith("e2e") else "v3"
+        parts = (
+            [prefix]
+            if self.kind.endswith("ctc")
+            else [prefix + "_encoder", head + "_decoder", head + "_joint"]
+        )
+        names = ["config.json", vocab + "_vocab.txt", *(part + suffix for part in parts)]
+        return {name: _RELEASES[self.version]["files"][name] for name in names}
+
+    def variants(self, root: Path) -> Iterator[dict[str, Any]]:
+        for precision in self.precisions:
+            files = self.files(precision)
+            directory = root / f"{self.id}-{precision}"
+            yield {
+                "precision": precision,
+                "bytes": sum(size for size, _ in files.values()),
+                "installed": all(_has_size(directory / n, size) for n, (size, _) in files.items()),
+            }
+
+
+MODELS = {
+    f"gigaam-{version}-{kind}": Model(version, kind) for version in ("v4", "v3") for kind in _TYPES
+}
+
+
+def selected(model: str, precision: str) -> Model:
+    if model not in MODELS:
+        raise ValueError("Неизвестная модель GigaAM")
+    item = MODELS[model]
+    if precision not in item.precisions:
+        raise ValueError(f"{item.title} не поддерживает эту точность")
+    return item
+
+
+def last_working(defaults: Settings) -> Settings:
+    try:
+        saved = json.loads((defaults.models_dir / _LAST).read_text(encoding="utf-8"))
+        model = selected(saved["model"], saved["precision"])
+        return replace(defaults, model=model.id, precision=saved["precision"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return defaults
+
+
+def remember(settings: Settings) -> bool:
+    data = {"model": settings.model, "precision": settings.precision}
+    try:
+        save_document(settings.models_dir / _LAST, json.dumps(data) + "\n", overwrite=True)
+        return True
+    except OSError as exc:
+        logging.getLogger("transcriber").warning("Не удалось сохранить выбор модели: %s", exc)
+        return False
+
+
+def _has_size(path: Path, size: int) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size == size
+    except OSError:
+        return False
+
+
+def ensure_weights(settings: Settings, progress: Progress | None = None) -> Path:
+    """Проверить и при необходимости восстановить файлы до передачи в ONNX Runtime."""
+    model = selected(settings.model, settings.precision)
+    files = model.files(settings.precision)
+    release = _RELEASES[model.version]
+    folder = settings.models_dir / f"{model.id}-{settings.precision}"
+    folder.mkdir(parents=True, exist_ok=True)
+    total = sum(size for size, _ in files.values())
+    done = 0
+    for name, (size, digest) in files.items():
+        dest = folder / name
+        if _has_size(dest, size):
+            with dest.open("rb") as current:
+                if hashlib.file_digest(current, "sha256").hexdigest() == digest:
+                    done += size
+                    continue
+        if os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "TRUE", "YES", "ON"}:
+            raise ValueError(f"Файл {name} отсутствует или повреждён. Включите доступ к сети.")
+        url = f"{release['source']}/resolve/{release['revision']}/{name}"
+        if progress:
+            progress(done, total)
+        with tempfile.TemporaryDirectory(dir=folder) as temp:
+            path = Path(temp) / name
+            check = hashlib.sha256()
+            with urllib.request.urlopen(url, timeout=60) as response, path.open("wb") as file:
+                while block := response.read(1024**2):
+                    if file.tell() + len(block) > size:
+                        raise ValueError(f"Неверный размер файла {name}")
+                    file.write(block)
+                    check.update(block)
+                    if progress:
+                        progress(done + file.tell(), total)
+                if file.tell() != size or check.hexdigest() != digest:
+                    raise ValueError(f"Файл {name} не прошёл проверку SHA-256")
+            os.replace(path, dest)
+        done += size
+    return folder

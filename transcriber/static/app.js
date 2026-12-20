@@ -7,6 +7,7 @@ const state = {
   result: null,
   initialSettings: false,
   recordingAttempt: 0,
+  cancelling: false,
   maxBytes: Infinity,
   retries: 0,
   dirty: false,
@@ -19,41 +20,126 @@ const state = {
   recorderStream: null,
   recordSeconds: 0,
   modelReady: false,
-  modelFailed: false,
 };
 
-const elements = {};
-["recent", "history", "forget", "notice", "save", "cancel", "result-title",
-  "editor", "draft", "edit", "export", "dropzone", "file-input", "pick-btn", "record-btn", "record-block", "record-timer",
-  "stop-btn", "preview", "preview-audio", "file-name", "vad-select", "speakers",
-  "num-speakers", "speakers-count", "timestamps",
-  "model-status", "transcribe-btn", "progress-block", "progress", "status",
-  "result", "result-text", "saved-path", "copy-btn", "download-btn", "error",
-].forEach((id) => { elements[id] = document.getElementById(id); });
+const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map(el => [el.id, el]));
+const audio = elements["preview-audio"];
+let version = "v4";
+let models = [];
+let health;
+let healthTimer;
+let healthSequence = 0;
+const choices = new Map();
+
+function icon(name) {
+  const svg = document.createElementNS(elements.waveform.namespaceURI, "svg");
+  const use = document.createElementNS(svg.namespaceURI, "use");
+  use.setAttribute("href", "/static/icons.svg#" + name);
+  svg.setAttribute("aria-hidden", "true");
+  svg.append(use);
+  return svg;
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  elements.theme.setAttribute("aria-label", theme === "dark" ? "Светлая тема" : "Тёмная тема");
+}
+
+const systemTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+try { setTheme(localStorage.getItem("transcriber.theme") || systemTheme); }
+catch { setTheme(systemTheme); }
+elements.theme.onclick = () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  setTheme(theme);
+  try { localStorage.setItem("transcriber.theme", theme); } catch { /* Необязательно. */ }
+};
+if (["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)) {
+  elements.location.textContent = "Обработка на этом компьютере";
+}
+
+// Декоративная волна только в пустой области, не имитирует сигнал записи.
+for (let i = -38; i <= 38; i++) {
+  if (Math.abs(i) < 8) continue;
+  const x = 270 + i * 7;
+  const t = (38 - Math.abs(i)) / 30;
+  const amplitude = 2 + (9 + 41 * Math.sin(i * 3.9) ** 2) * Math.sin(t * 3.08) ** 1.6;
+  const bar = document.createElementNS(elements.waveform.namespaceURI, "path");
+  bar.setAttribute("d", "M" + x + " " + (60 - amplitude) + "v" + (2 * amplitude));
+  bar.setAttribute("opacity", .22 + .76 * t);
+  elements.waveform.append(bar);
+}
+
+function showView(view) {
+  const page = view === "history" ? elements.recent : elements[view];
+  document.querySelectorAll(".view").forEach(el => { el.hidden = el !== page; });
+  for (const tab of document.querySelectorAll("nav button")) {
+    if (tab.dataset.view === (view === "result" ? "studio" : view)) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
+  if (view === "models") refreshModels();
+  if (view === "history") renderHistory();
+  if (view !== "result") audio.pause();
+  page.querySelector("h1").focus({preventScroll: true});
+  document.title = "Transcriber · " + page.querySelector("h1").textContent;
+  window.scrollTo(0, 0);
+}
+
+for (const tab of document.querySelectorAll("nav button")) {
+  tab.onclick = () => {
+    const view = tab.dataset.view;
+    showView(view === "studio" && state.result ? "result" : view);
+    setStatus("");
+  };
+}
+elements["model-select"].onclick = () => {
+  version = health?.model.id.split("-")[1] || version;
+  if (health) choices.set(health.model.id, health.model.precision);
+  showView("models");
+};
+elements.new.onclick = () => {
+  if (!canLeave()) return;
+  releaseFile();
+  state.result = state.jobId = null;
+  rememberActive(null);
+  setState("idle");
+  setStatus("");
+  showView("studio");
+};
 
 function isBusy(name) {
   return ["processing", "recording", "permission"].includes(name);
 }
 
-/* Управление доступностью элементов: в занятых состояниях блокируем ввод. */
 function updateControls(name) {
   const busy = isBusy(name);
-  elements["pick-btn"].disabled = busy;
-  elements["record-btn"].disabled = busy;
+  for (const id of ["pick-btn", "record-btn", "speakers", "vad-select", "timestamps", "save",
+    "model-select"]) elements[id].disabled = busy;
+  elements.forget.disabled = busy || !recentJobs().length;
+  document.querySelectorAll("nav button").forEach(button => { button.disabled = busy; });
   elements["transcribe-btn"].disabled = busy || !state.file || !state.modelReady;
-  for (const id of ["speakers", "vad-select", "timestamps", "save", "history", "forget"]) {
-    elements[id].disabled = busy;
-  }
+  elements["progress-block"].hidden = name !== "processing";
+  elements["record-block"].hidden = name !== "recording";
+  elements.empty.hidden = !!state.file || name === "recording";
+  elements.preview.hidden = !state.file || name === "recording";
+  elements["pick-btn"].querySelector("span").textContent = state.file ? "Заменить файл" : "Выбрать файл";
+  elements.sources.hidden = ["permission", "recording", "processing"].includes(name);
+  document.querySelector(".art").hidden = !!state.file || name === "recording";
+  elements.cancel.disabled = name !== "processing" || !state.jobId || state.cancelling;
   updateSpeakersControls();
-  elements.cancel.disabled = name !== "processing" || !state.jobId;
-  const dropzone = elements.dropzone;
-  if (busy) {
-    dropzone.setAttribute("aria-disabled", "true");
-    dropzone.setAttribute("tabindex", "-1");
-  } else {
-    dropzone.removeAttribute("aria-disabled");
-    dropzone.setAttribute("tabindex", "0");
-  }
+}
+
+function releaseFile() {
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  elements["player-slot"].append(audio);
+  if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+  state.objectUrl = state.file = null;
+}
+
+function fileSize(bytes) {
+  return bytes >= 1e6 ? (bytes / 1e6).toFixed(1).replace(".", ",") + " МБ"
+    : Math.ceil(bytes / 1000) + " КБ";
 }
 
 function setState(name) {
@@ -70,6 +156,7 @@ function setState(name) {
     clearTimeout(state.pollTimer);
     state.pollTimer = null;
   }
+  if (name !== "processing") state.cancelling = false;
   state.status = name;
   document.body.dataset.state = name;
   updateControls(name);
@@ -110,11 +197,8 @@ function setFile(file) {
     setStatus("Дождитесь окончания транскрибации");
     return;
   }
-  if (state.objectUrl) {
-    elements["preview-audio"].pause();
-    URL.revokeObjectURL(state.objectUrl);
-    state.objectUrl = null;
-  }
+  releaseFile();
+  elements["file-input"].value = "";
   if (!file.size || file.size > state.maxBytes) {
     showError(!file.size ? "Файл пуст" : "Файл превышает лимит сервера");
     elements.preview.hidden = true;
@@ -122,12 +206,12 @@ function setFile(file) {
     updateControls("error");
     return;
   }
+  elements["file-size"].textContent = fileSize(file.size);
   state.file = file;
   state.jobId = null;
   rememberActive(null);
   state.result = null;
   setStatus("");
-  elements["file-input"].value = "";
   state.objectUrl = URL.createObjectURL(file);
   elements["preview-audio"].src = state.objectUrl;
   elements["file-name"].textContent = file.name;
@@ -243,63 +327,160 @@ function stopRecording() {
   }
 }
 
-/* ---------- модель и настройки ---------- */
+/* Каталог. Загрузка на диск и выбор рабочей модели — разные операции. */
+function updateSpeakersControls() {
+  elements["count-row"].hidden = !elements.speakers.checked;
+  elements["num-speakers"].disabled = isBusy(state.status) || !elements.speakers.checked;
+}
+elements.speakers.onchange = updateSpeakersControls;
+
+function modelError(message) {
+  if (elements["model-error"].textContent === (message || "")) return;
+  elements["model-error"].hidden = !message;
+  elements["model-error"].textContent = message || "";
+}
 
 function applyHealth(data) {
-  const select = elements["vad-select"];
-  if (select.options.length === 0) {
-    data.vad.options.forEach((option) => {
-      const item = document.createElement("option");
-      item.value = option.id;
-      item.textContent = option.label;
-      select.appendChild(item);
-    });
-    select.value = data.vad.default;
-  }
-  state.maxBytes = data.max_upload_bytes || Infinity;
-  if (data.speakers && !state.initialSettings) {
+  const previous = health;
+  health = data;
+  if (!state.initialSettings) {
     state.initialSettings = true;
-    const speakers = elements["num-speakers"];
-    for (let count = 11; count <= data.speakers.max; count++) {
-      speakers.add(new Option(String(count), String(count)));
+    const vad = elements["vad-select"];
+    data.vad.options.forEach(opt => vad.add(new Option(opt.label, opt.id)));
+    vad.value = data.vad.default;
+    for (let count = 1; count <= data.speakers.max; count++) {
+      elements["num-speakers"].add(new Option(String(count), String(count)));
     }
-    elements.speakers.checked = !!data.speakers.default;
-    updateSpeakersControls();
+    elements.speakers.checked = data.speakers.default;
+    state.maxBytes = data.max_upload_bytes;
+    elements.limit.textContent = "до " + state.maxBytes / 1024 ** 2 + " МиБ";
   }
+  const {model, transfer} = data;
+  state.modelReady = data.ready && !data.loading && !data.busy;
   const status = elements["model-status"];
-  if (data.ready) {
-    state.modelReady = true;
-    status.textContent = "Модель готова";
-    if (data.speakers?.default && data.speakers.ready === false) {
-      status.textContent += ". Разделение говорящих недоступно";
-    }
+  status.parentElement.classList.toggle("ready", state.modelReady);
+  const label = data.loading ? "Подготовка…" : !data.ready ? "Нет модели"
+    : data.busy ? "Сервер занят" : "Модель готова";
+  if (status.textContent !== label) status.textContent = label;
+  elements["model-name"].textContent = model.label.split(" (")[0];
+  elements.precision.textContent = model.precision.toUpperCase();
+  elements.transfer.hidden = !transfer;
+  if (transfer) {
+    const bar = elements["transfer-progress"];
+    const downloading = transfer.total && transfer.done < transfer.total;
+    let message = (downloading ? "Загрузка " : "Проверка и подготовка ") + transfer.id
+      + " · " + transfer.precision.toUpperCase();
+    if (downloading) {
+      bar.max = transfer.total;
+      bar.value = transfer.done;
+      message += " · " + fileSize(transfer.done) + " из " + fileSize(transfer.total);
+    } else bar.removeAttribute("value");
+    elements["transfer-text"].textContent = message;
+  }
+  modelError(data.model_error || (data.ready && data.speakers.default && !data.speakers.ready
+    ? "Разделение говорящих недоступно. Проверьте журнал сервера." : ""));
+  updateControls(state.status);
+  if (!elements.models.hidden && (!previous || previous.busy !== data.busy
+    || previous.model.label !== model.label || previous.loading !== data.loading)) refreshModels();
+}
+
+async function pollHealth() {
+  clearTimeout(healthTimer);
+  const sequence = ++healthSequence;
+  try {
+    const response = await fetch("/api/health");
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (sequence !== healthSequence) return;
+    applyHealth(data);
+  } catch {
+    if (sequence !== healthSequence) return;
+    state.modelReady = false;
+    elements["model-status"].textContent = "Нет связи";
+    elements["model-status"].parentElement.classList.remove("ready");
+    modelError("Нет связи с сервером. Повторяем подключение…");
     updateControls(state.status);
-    return true;
   }
-  if (!data.loading && !data.ready) {
-    state.modelFailed = true;
-    status.textContent = "Сервер не готов. Проверьте FFmpeg, модели и журнал запуска, затем перезапустите сервер.";
-    return true;
-  }
-  status.textContent = "Модель загружается…";
-  return false;
+  healthTimer = setTimeout(pollHealth, health?.loading ? 700 : !state.modelReady ? 1500 : 8000);
 }
 
-/* Число говорящих доступно только при включенном распознавании говорящих. */
-function updateSpeakersControls() {
-  const on = elements.speakers.checked;
-  elements["num-speakers"].disabled = isBusy(state.status) || !on;
+async function refreshModels() {
+  try {
+    const response = await fetch("/api/models");
+    if (!response.ok) throw new Error();
+    models = await response.json();
+    renderModels();
+  } catch { modelError("Не удалось получить каталог. Откройте раздел ещё раз."); }
 }
 
-elements.speakers.addEventListener("change", updateSpeakersControls);
+document.querySelectorAll("[data-version]").forEach(button => {
+  button.onclick = () => {
+    version = button.dataset.version;
+    renderModels();
+  };
+});
 
-function pollHealth() {
-  fetch("/api/health").then((response) => response.json()).then((data) => {
-    if (applyHealth(data)) return;
-    setTimeout(pollHealth, 1000);
-  }).catch(() => {
-    setTimeout(pollHealth, 1000);
+function renderModels() {
+  const list = elements["model-list"];
+  const focused = list.contains(document.activeElement) ? document.activeElement.closest(".model-row")?.id : null;
+  list.replaceChildren();
+  document.querySelectorAll("[data-version]").forEach(button => {
+    button.setAttribute("aria-pressed", String(version === button.dataset.version));
   });
+  for (const item of models.filter(m => m.version === version)) {
+    elements["weights-link"].href = item.source;
+    const row = document.createElement("section");
+    row.className = "model-row";
+    row.id = item.id;
+    const info = document.createElement("div");
+    const title = document.createElement("h2");
+    title.textContent = item.title;
+    const description = document.createElement("p");
+    description.textContent = item.description;
+    info.append(title, description);
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "Точность " + item.title);
+    const current = health?.model.id === item.id && health.ready;
+    item.variants.forEach(v => select.add(new Option(v.precision.toUpperCase()
+      + (v.installed ? " ✓" : ""), v.precision)));
+    select.value = choices.get(item.id) || (current ? health.model.precision :
+      item.variants.find(v => v.installed)?.precision || "fp32");
+    const size = document.createElement("span");
+    size.className = "size";
+    const button = document.createElement("button");
+    function refreshRow() {
+      const variant = item.variants.find(v => v.precision === select.value);
+      size.textContent = fileSize(variant.bytes);
+      const active = current && health.model.precision === select.value && variant.installed;
+      const label = active ? "Выбрана" : variant.installed ? "Выбрать" : "Скачать";
+      button.disabled = active || !health || health.busy;
+      button.className = active ? "active" : variant.installed ? "primary" : "";
+      button.replaceChildren(icon(active ? "ok" : variant.installed ? "check" : "download"), label);
+      button.setAttribute("aria-label", label + " " + item.title + " " + select.value.toUpperCase());
+      button.onclick = () => prepareModel(item.id, variant.precision, variant.installed);
+    }
+    select.onchange = () => { choices.set(item.id, select.value); refreshRow(); };
+    refreshRow();
+    row.append(info, select, size, button);
+    list.append(row);
+    if (focused === item.id) select.focus({preventScroll: true});
+  }
+}
+
+async function prepareModel(id, precision, activate) {
+  document.getElementById(id).querySelector("select").focus({preventScroll: true});
+  elements["model-list"].querySelectorAll("button").forEach(b => { b.disabled = true; });
+  try {
+    const response = await fetch("/api/models/" + id + "/" + precision + "?activate=" + activate,
+      {method: "POST"});
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error);
+    await pollHealth();
+    await refreshModels();
+  } catch (error) {
+    modelError(error.message || "Не удалось подготовить модель.");
+    renderModels();
+  }
 }
 
 /* ---------- транскрибация ---------- */
@@ -320,6 +501,8 @@ function startTranscribe() {
 
   const form = new FormData();
   form.append("file", state.file);
+  form.append("model", health.model.id);
+  form.append("precision", health.model.precision);
   form.append("save", String(elements.save.checked));
   form.append("vad", elements["vad-select"].value);
   form.append("timestamps", elements.timestamps.checked ? "true" : "false");
@@ -330,7 +513,7 @@ function startTranscribe() {
     if (!response.ok) {
       return response.json().then((body) => {
         let message = body && body.error ? body.error : "";
-        if (response.status === 409) {
+        if (response.status === 409 && !message) {
           message = "Предыдущая транскрибация еще не завершена. Дождитесь ее окончания.";
         }
         throw new Error(message || "Не удалось отправить файл. Проверьте, что сервер запущен, и повторите.");
@@ -341,6 +524,7 @@ function startTranscribe() {
     if (state.status !== "processing") return;
     state.jobId = body.id;
     rememberActive(body.id);
+    pollHealth();
     updateControls("processing");
     pollJob(body.id);
   }).catch((err) => {
@@ -371,6 +555,7 @@ function pollJob(jobId) {
     if (job.status === "cancelled") {
       rememberActive(null);
       setState(state.file ? "ready" : "idle");
+      pollHealth();
       setStatus("Обработка отменена");
       return;
     }
@@ -425,24 +610,48 @@ function recentJobs() {
 
 function renderHistory() {
   const ids = recentJobs();
-  elements.recent.hidden = !ids.length;
-  elements.history.replaceChildren(new Option("Открыть расшифровку", ""));
-  ids.forEach((id, i) => {
-    elements.history.add(new Option(`Запись ${ids.length - i} · ${id.slice(0, 6)}`, id));
-  });
+  elements.forget.disabled = !ids.length;
+  elements.history.replaceChildren();
+  if (!ids.length) {
+    const message = document.createElement("p");
+    message.textContent = "В этой вкладке пока нет расшифровок.";
+    elements.history.append(message);
+  }
+  for (const id of ids) {
+    const entry = document.createElement("button");
+    entry.className = "entry";
+    const title = document.createElement("span");
+    const time = document.createElement("time");
+    title.textContent = "Получаем название…";
+    entry.append(icon("wave"), title, time, icon("right"));
+    entry.onclick = () => restore(id);
+    elements.history.append(entry);
+    fetch("/api/transcriptions/" + id).then(async response => {
+      if (response.status === 404) {
+        title.textContent = "Результат недоступен на сервере";
+        entry.disabled = true;
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const job = await response.json();
+      title.textContent = job.result.title;
+      time.dateTime = job.created_at;
+      time.textContent = new Date(job.created_at).toLocaleString("ru-RU", {
+        dateStyle: "medium", timeStyle: "short"
+      }) + " · " + formatSeconds(job.result.duration_s);
+    }).catch(() => { title.textContent = "Повторить запрос"; });
+  }
 }
 
 function removeFromHistory(id) {
   sessionSet("recent", JSON.stringify(recentJobs().filter((item) => item !== id)));
-  renderHistory();
 }
 
 function restore(id) {
   if (!id || !/^[\w-]+$/.test(id) || isBusy(state.status) || !canLeave()) return;
-  if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
-  state.file = state.objectUrl = state.result = null;
-  elements["preview-audio"].removeAttribute("src");
-  elements.preview.hidden = true;
+  releaseFile();
+  state.result = null;
+  showView("studio");
   hideError();
   state.jobId = id;
   rememberActive(id);
@@ -453,7 +662,6 @@ function restore(id) {
   pollJob(id);
 }
 
-elements.history.addEventListener("change", () => restore(elements.history.value));
 elements.forget.addEventListener("click", () => {
   sessionSet("recent", null);
   rememberActive(null);
@@ -464,6 +672,7 @@ elements.forget.addEventListener("click", () => {
 elements.cancel.addEventListener("click", async () => {
   const id = state.jobId;
   if (!id || state.status !== "processing") return;
+  state.cancelling = true;
   elements.cancel.disabled = true;
   try {
     const response = await fetch(`/api/transcriptions/${id}/cancel`, { method: "POST" });
@@ -472,6 +681,7 @@ elements.cancel.addEventListener("click", async () => {
     setStatus("Завершаем текущий фрагмент…");
   } catch {
     if (state.jobId !== id || state.status !== "processing") return;
+    state.cancelling = false;
     elements.cancel.disabled = false;
     setStatus("Отменить не удалось. Проверяем состояние…");
   }
@@ -483,37 +693,46 @@ function showResult(result) {
   if (!ids.includes(state.jobId)) {
     sessionSet("recent", JSON.stringify([state.jobId, ...ids].slice(0, 20)));
   }
-  renderHistory();
   elements.editor.hidden = true;
   elements["download-btn"].hidden = false;
   elements.draft.value = result.markdown;
-  elements.edit.textContent = "Править Markdown";
+  elements.edit.querySelector("span").textContent = "Править Markdown";
   elements["result-title"].textContent = result.title;
   const container = elements["result-text"];
   container.hidden = false;
   container.replaceChildren();
-  const lines = result.text.split(/\n\n+/);
-  lines.forEach((line, index) => {
-    if (!line.trim()) return;
-    const item = document.createElement("p");
-    const start = result.paragraphs?.[index]?.start;
-    if (state.file && Number.isFinite(start)) {
-      const seek = document.createElement("button");
-      seek.type = "button";
-      seek.textContent = formatSeconds(start);
-      seek.className = "seek";
-      seek.setAttribute("aria-label", "Слушать с " + seek.textContent);
-      seek.addEventListener("click", () => {
-        const player = elements["preview-audio"];
-        player.currentTime = start;
-        player.play().catch(() => setStatus("Не удалось воспроизвести запись в браузере."));
-      });
-      item.append(seek);
-      line = line.replace(/^\[\d+:\d\d:\d\d\] /, "");
+  elements.export.hidden = true;
+  elements.duration.textContent = formatSeconds(result.duration_s);
+  elements["result-model"].textContent = result.model;
+  if (state.file) elements["result-player"].append(audio);
+  const paragraphs = result.paragraphs || [];
+  for (const paragraph of paragraphs) {
+    const line = document.createElement("p");
+    const text = document.createElement("span");
+    if (Number.isFinite(paragraph.start)) {
+      const seek = document.createElement(state.file ? "button" : "time");
+      seek.className = state.file ? "seek" : "timestamp";
+      seek.textContent = formatSeconds(paragraph.start);
+      if (state.file) {
+        seek.setAttribute("aria-label", "Слушать с " + seek.textContent);
+        seek.onclick = () => {
+          audio.currentTime = paragraph.start;
+          audio.play().catch(() => setStatus("Не удалось воспроизвести запись в браузере."));
+        };
+      }
+      line.append(seek);
     }
-    item.append(document.createTextNode(line));
-    container.appendChild(item);
-  });
+    if (result.num_speakers > 1) {
+      const speaker = document.createElement("strong");
+      speaker.textContent = paragraph.speaker != null ? "Говорящий " + paragraph.speaker
+        : "Говорящий не определён";
+      text.append(speaker);
+    }
+    text.append(paragraph.text);
+    line.append(text);
+    container.append(line);
+  }
+  if (!paragraphs.length) container.textContent = result.text || "";
   const count = elements["speakers-count"];
   count.hidden = !result.num_speakers;
   count.textContent = result.num_speakers ? `Говорящих: ${result.num_speakers}` : "";
@@ -522,7 +741,8 @@ function showResult(result) {
   elements["saved-path"].textContent = result.saved_path
     ? `Сохранено в ${result.saved_path}` : "Без записи на диск. Скачайте результат до остановки сервера.";
   elements["download-btn"].href = `/api/transcriptions/${state.jobId}/download`;
-  elements.result.hidden = false;
+  showView("result");
+  pollHealth();
   elements["progress-block"].hidden = true;
   setStatus(`Готово за ${Math.round(result.elapsed_s)} с`);
   setState("done");
@@ -533,7 +753,8 @@ elements.edit.addEventListener("click", () => {
   elements.editor.hidden = !edit;
   elements["result-text"].hidden = edit;
   elements["download-btn"].hidden = edit;
-  elements.edit.textContent = edit ? "К оригиналу" : "Править Markdown";
+  elements.export.hidden = !edit;
+  elements.edit.querySelector("span").textContent = edit ? "К оригиналу" : "Править Markdown";
   if (edit) elements.draft.focus();
 });
 elements.draft.addEventListener("input", () => {
@@ -580,19 +801,6 @@ function copyFallback(text) {
 
 /* ---------- события ---------- */
 
-elements.dropzone.addEventListener("click", (event) => {
-  if (event.target === elements["file-input"]) return;
-  if (isBusy(state.status)) return;
-  openPicker();
-});
-elements.dropzone.addEventListener("keydown", (event) => {
-  if (event.target !== elements.dropzone) return;
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    if (isBusy(state.status)) return;
-    openPicker();
-  }
-});
 elements["pick-btn"].addEventListener("click", (event) => {
   event.stopPropagation();
   if (isBusy(state.status)) return;
@@ -603,10 +811,18 @@ elements["file-input"].addEventListener("change", () => {
   const file = elements["file-input"].files[0];
   if (file && canLeave()) setFile(file);
 });
+elements.dropzone.addEventListener("click", event => {
+  if (!isBusy(state.status) && !state.file && !event.target.closest("button, input")) openPicker();
+});
+elements.dropzone.addEventListener("dragleave", (event) => {
+  if (!elements.dropzone.contains(event.relatedTarget)) elements.dropzone.classList.remove("drag");
+});
 elements.dropzone.addEventListener("dragover", (event) => {
+  if (!isBusy(state.status)) elements.dropzone.classList.add("drag");
   event.preventDefault();
 });
 elements.dropzone.addEventListener("drop", (event) => {
+  elements.dropzone.classList.remove("drag");
   event.preventDefault();
   if (isBusy(state.status)) return;
   const file = event.dataTransfer && event.dataTransfer.files[0];
@@ -630,6 +846,7 @@ elements["copy-btn"].addEventListener("click", () => {
 
 /* Уход со страницы: освобождаем микрофон и снимаем таймеры опроса. */
 function releasePage() {
+  clearTimeout(healthTimer);
   ++state.recordingAttempt;
   if (state.pollTimer) {
     clearTimeout(state.pollTimer);
@@ -650,6 +867,7 @@ window.addEventListener("beforeunload", (event) => {
 });
 window.addEventListener("pageshow", (event) => {
   if (!event.persisted) return;
+  pollHealth();
   if (state.status === "processing" && state.jobId) pollJob(state.jobId);
   else if (isBusy(state.status)) setState("idle");
 });
@@ -660,6 +878,5 @@ window.addEventListener("error", () => {
 
 pollHealth();
 updateControls("idle");
-renderHistory();
 const initialJob = sessionGet("active");
 if (initialJob) restore(initialJob);

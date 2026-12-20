@@ -109,6 +109,11 @@ class Transcriber:
         """Движок распознавания."""
         return self._engine
 
+    def activate(self, settings: Settings, engine: Engine) -> None:
+        """Сменить готовый движок между заданиями, сохранив процесс диаризации."""
+        self._settings = settings
+        self._engine = engine
+
     def _get_worker(self) -> DiarizeProcessWorker:
         """Ленивый рабочий процесс; подмененная функция идет в процесс как есть."""
         if self._worker is None:

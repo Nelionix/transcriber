@@ -12,7 +12,7 @@ import sys
 import time
 from collections.abc import Sequence
 
-from . import __version__
+from . import __version__, catalog
 from .config import Settings
 from .engine import Engine
 from .service import Transcriber, _title_from_filename
@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Собрать парсер аргументов командной строки."""
     parser = argparse.ArgumentParser(
         prog="transcriber",
-        description="Транскрибация русской речи в Markdown (GigaAM v3, локально).",
+        description="Транскрибация русской речи в Markdown (GigaAM v3 и v4, локально).",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command")
@@ -115,7 +115,31 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Разрешить перезапись существующих файлов результата",
     )
+    models = subparsers.add_parser("models", help="Каталог и выбор моделей GigaAM")
+    actions = models.add_subparsers(dest="action")
+    actions.add_parser("list", help="Показать размеры, источники и выбранную модель")
+    for action, help_text in (("download", "Скачать и проверить"), ("use", "Проверить и выбрать")):
+        command = actions.add_parser(action, help=help_text)
+        command.add_argument("model", choices=catalog.MODELS)
+        _add_precision(command)
     return parser
+
+
+def _add_precision(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--precision",
+        choices=("fp32", "fp16", "int8"),
+        type=str.lower,
+        help="Точность весов (FP16 только для v4)",
+    )
+    group.add_argument(
+        "--int8",
+        dest="precision",
+        action="store_const",
+        const="int8",
+        help="Сокращение для --precision int8",
+    )
 
 
 def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
@@ -137,11 +161,11 @@ def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--model",
-        choices=("gigaam-v3-e2e-rnnt", "gigaam-v3-e2e-ctc"),
+        choices=catalog.MODELS,
         default=None,
-        help="Модель: gigaam-v3-e2e-rnnt или gigaam-v3-e2e-ctc",
+        help="Модель из каталога transcriber models",
     )
-    parser.add_argument("--int8", action="store_true", help="Использовать int8-версию модели")
+    _add_precision(parser)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -154,10 +178,56 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv_list = list(sys.argv[1:] if argv is None else argv)
     if not argv_list:
         argv_list = ["serve"]
-    if argv_list[0] not in ("files", "serve", "-h", "--help", "--version"):
+    if argv_list[0] not in ("files", "serve", "models", "-h", "--help", "--version"):
         argv_list = ["files", *argv_list]
-    args = build_parser().parse_args(argv_list)
+    parser = build_parser()
+    args = parser.parse_args(argv_list)
+    last = catalog.last_working(Settings())
+    if args.command == "models" and args.action in (None, "list"):
+        for item in catalog.MODELS.values():
+            print(f"{item.id}  —  {item.description}")
+            for variant in item.variants(last.models_dir):
+                precision = variant["precision"]
+                mark = "*" if (item.id, precision) == (last.model, last.precision) else " "
+                status = " · на диске" if variant["installed"] else ""
+                print(f"  {mark} {precision.upper():4}  {variant['bytes'] / 1e6:.1f} МБ{status}")
+        print("* Выбрана при запуске. Сборки ONNX для onnx-asr и проверка SHA-256.")
+        for source in dict.fromkeys(item.source for item in catalog.MODELS.values()):
+            print(source)
+        return _EXIT_OK
+    args.precision = args.precision or ("fp32" if args.model else last.precision)
+    args.model = args.model or last.model
+    try:
+        model = catalog.selected(args.model, args.precision)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.command == "models":
+        settings = Settings(model=args.model, precision=args.precision, speakers=False)
+        print(f"{model.title} · {args.precision.upper()} · {model.source}", flush=True)
+        try:
+            if args.action == "download":
+                path = catalog.ensure_weights(settings, _download_progress)
+                print(f"SHA-256 проверен. Модель в {path}")
+            else:
+                Engine(settings, progress=_download_progress).warm_up()
+                if not catalog.remember(settings):
+                    return _EXIT_FAILED
+                print(f"Выбрана {model.title} ({settings.precision.upper()})")
+        except Exception as exc:
+            logger.error("Ошибка подготовки модели: %s", exc)
+            return _EXIT_FAILED
+        return _EXIT_OK
     return _cmd_serve(args) if args.command == "serve" else _cmd_files(args)
+
+
+def _download_progress(done: int, total: int) -> None:
+    if sys.stderr.isatty():
+        print(
+            f"\rЗагрузка {done / 1e6:.1f} из {total / 1e6:.1f} МБ",
+            end="\n" if done == total else "",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _settings_from_args(args: argparse.Namespace) -> Settings:
@@ -165,7 +235,7 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
     defaults = Settings()
     return Settings(
         model=args.model if args.model is not None else defaults.model,
-        precision="int8" if args.int8 else defaults.precision,
+        precision=args.precision or defaults.precision,
         vad=args.vad if args.vad is not None else defaults.vad,
         host=args.host if getattr(args, "host", None) is not None else defaults.host,
         port=args.port if getattr(args, "port", None) is not None else defaults.port,
@@ -230,6 +300,7 @@ def _cmd_files(args: argparse.Namespace) -> int:
     dir_mode = output is not None and (multiple or output.is_dir())
     failures = 0
     written: set[pathlib.Path] = set()
+    remembered = False
     try:
         for path in inputs:
             try:
@@ -267,6 +338,9 @@ def _cmd_files(args: argparse.Namespace) -> int:
                     num_speakers=_num_speakers_setting(args),
                 )
                 del audio_bytes
+                if not remembered:
+                    catalog.remember(settings)
+                    remembered = True
                 out_path = transcript.saved_path
                 if target is not None:
                     out_path = save_document(target, transcript.markdown, overwrite=overwrite)

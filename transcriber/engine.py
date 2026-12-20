@@ -9,12 +9,13 @@ import shutil
 import threading
 from bisect import bisect_right
 from collections.abc import Iterator
+from dataclasses import replace
 from itertools import accumulate
 from typing import Any
 
 import numpy as np
 
-from . import diarize
+from . import catalog, diarize
 from .config import Settings
 from .paragraphs import Segment, Word
 
@@ -22,12 +23,9 @@ logger = logging.getLogger("transcriber")
 
 # Reproduce the exact Hub snapshots used by the model acceptance tests.
 _REVISIONS = {
-    "gigaam-v3-e2e-rnnt": "7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2",
-    "gigaam-v3-e2e-ctc": "7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2",
     "silero-vad": "4eb445749f1adca3812a6a971e870c7d344d733d",
     "gigaam-vad": "17f30d12288ec3d3ab8daa698b8d79d6b5eabfbb",
 }
-_PRECISIONS = ("fp32", "int8")
 
 
 class EngineError(RuntimeError):
@@ -75,7 +73,8 @@ def _timed_words(result: Any) -> tuple[Word, ...]:
 class Engine:
     """Лениво загружает и кеширует модели ASR и VAD; потокобезопасен."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, progress: catalog.Progress | None = None) -> None:
+        self.progress = progress
         self._settings = settings
         self._asr: dict[tuple[str, str], Any] = {}
         self._vads: dict[str, Any] = {}
@@ -171,26 +170,26 @@ class Engine:
         logger.info(
             "Загрузка модели распознавания: %s (%s)", self._settings.model, self._settings.precision
         )
-        self._get_asr(self._settings.model, self._settings.precision)
+        asr = self._get_asr(self._settings.model, self._settings.precision)
+        # Проверяем вычисления на текущем CPU до смены рабочей модели.
+        asr.recognize(np.zeros(self._settings.sample_rate, dtype=np.float32))
         self._get_vad(self._settings.vad)
 
     def _get_asr(self, model: str, precision: str) -> Any:
         key = (model, precision)
         if key in self._asr:
             return self._asr[key]
-        if precision not in _PRECISIONS:
-            msg = f"Неизвестная точность модели: {precision}"
-            raise ValueError(msg)
         import onnx_asr
 
-        path = self._settings.models_dir / f"{model}-{precision}"
+        path = catalog.ensure_weights(
+            replace(self._settings, model=model, precision=precision), self.progress
+        )
         sess = _session_options(self._settings.threads)
         try:
             loaded = onnx_asr.load_model(
                 model,
                 path=str(path),
-                revision=_REVISIONS.get(model),
-                quantization=None if precision == "fp32" else "int8",
+                quantization=None if precision == "fp32" else precision,
                 sess_options=sess,
             )
         except Exception as exc:

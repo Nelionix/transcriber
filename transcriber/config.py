@@ -25,7 +25,7 @@ class Settings:
     """Иммутабельные настройки транскрибатора."""
 
     model: str = "gigaam-v3-e2e-rnnt"
-    precision: str = "fp32"  # "fp32" | "int8"
+    precision: str = "fp32"  # "fp32" | "fp16" | "int8"
     vad: str = "silero-vad"  # "silero-vad" | "gigaam-vad"
     vad_options: tuple[str, ...] = ("silero-vad", "gigaam-vad")
     # Минимальная длительность тишины между отрезками речи в миллисекундах.

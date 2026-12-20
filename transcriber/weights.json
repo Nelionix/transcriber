@@ -1,0 +1,186 @@
+{
+  "v3": {
+    "source": "https://huggingface.co/istupakov/gigaam-v3-onnx",
+    "revision": "7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2",
+    "files": {
+      "config.json": [
+        169,
+        "a1f7fafb2f1c5ebc540390e9236370bbb2cdf38eb3b680c6981f10fd35bd2899"
+      ],
+      "v3_ctc.int8.onnx": [
+        224721181,
+        "ceb61454e2e1a2dec5872cbac1de0fe0a4271d1148f6b26b5bda53ff30a12acd"
+      ],
+      "v3_ctc.onnx": [
+        885264128,
+        "1fb978d4f41e1334003fae9d29f2d9844d4132315a90553a4b986839051ba9d3"
+      ],
+      "v3_e2e_ctc.int8.onnx": [
+        224893347,
+        "2e3fcb7a7b66030336fd10c2fcfb033bd1dc7e1bf238fe5cfd83b1d0cfc9d28e"
+      ],
+      "v3_e2e_ctc.onnx": [
+        885950079,
+        "377701bd33568f4733feec2db5b2dc12544fd09a5a5dfa69ccf55d161f84027a"
+      ],
+      "v3_e2e_ctc_vocab.txt": [
+        2007,
+        "142de7570b3de5b3035ce111a89c228e80e6085273731d944093ddf24fa539cd"
+      ],
+      "v3_e2e_rnnt_decoder.int8.onnx": [
+        1159170,
+        "89014e134865615b91e037157e46e389b1271e6072460efc010ea08e61e23146"
+      ],
+      "v3_e2e_rnnt_decoder.onnx": [
+        4599910,
+        "7b0a16d67fd2cb37061decc93c69e364a9ab27afee3c57495d55b1c974cf7231"
+      ],
+      "v3_e2e_rnnt_encoder.int8.onnx": [
+        224570477,
+        "4e0e076a6076cd110277e529b8ac8f32cd5297f7fbebad5341ae8ddb7d00817b"
+      ],
+      "v3_e2e_rnnt_encoder.onnx": [
+        885084534,
+        "cd60b3764a832e8560ae6d3ad0b10adc1a42ffae412b9476f25620aae4f4a508"
+      ],
+      "v3_e2e_rnnt_joint.int8.onnx": [
+        687791,
+        "ade116563dbf66e503b0994efab6b5861412743e52bf31c39fc3fffa3783d5d1"
+      ],
+      "v3_e2e_rnnt_joint.onnx": [
+        2712896,
+        "602ff7017a93311aad34df1437c8d7f49911353c13d6eae7a6ee7b041339465c"
+      ],
+      "v3_e2e_rnnt_vocab.txt": [
+        13354,
+        "39abae20e692998290c574e606f11a9edef2902a1995463fcff63d1490cf22b7"
+      ],
+      "v3_rnnt_decoder.int8.onnx": [
+        842048,
+        "b9ad90cf00a5619d7fe23b054d307406d8ab37b4b1556857690a65c2aba36c30"
+      ],
+      "v3_rnnt_decoder.onnx": [
+        3331429,
+        "443c3b7bd42b453611618135d6b1e7d9467e5dd97c8a68501da4aa355750c0da"
+      ],
+      "v3_rnnt_encoder.int8.onnx": [
+        224570473,
+        "fee39808a937beb46e870bb45c306e89e587f5b57db85c6c7627adcd30b767b8"
+      ],
+      "v3_rnnt_encoder.onnx": [
+        885084534,
+        "7ae7509c3f1128369564df0b00e2ee4950adf539de2392ac5c800a5bc04c7132"
+      ],
+      "v3_rnnt_joint.int8.onnx": [
+        366698,
+        "343e49187edf9afce666b8e37e43b976a67861723d113bdc59e79ec5be796491"
+      ],
+      "v3_rnnt_joint.onnx": [
+        1440448,
+        "fd1d02f45c2ad3d6b67cc149811ad794ab4b020ed49a0a9e2790a8619d1cddd8"
+      ],
+      "v3_vocab.txt": [
+        198,
+        "a9143c30844d3c0bee3e9e927e4084774eb1b9eeaafc473b2c4521e4911a7c07"
+      ]
+    }
+  },
+  "v4": {
+    "source": "https://huggingface.co/istupakov/gigaam-v4-onnx",
+    "revision": "ca06ac6f19de8e321a12e6a7804fc0975a04d293",
+    "files": {
+      "config.json": [
+        259,
+        "90a6eaf3b2c8de5b64cd42cebd7b7816a0cec6d75cc175b6647b84b1a0649b7d"
+      ],
+      "v4_ctc.fp16.onnx": [
+        474252164,
+        "e30b3b1a9585dbaf50fb8ecded5f63c24ff277e64d434ff585833a65e944c39c"
+      ],
+      "v4_ctc.int8.onnx": [
+        250327515,
+        "a04c2a07281a90761390fba587c53770ceb8b0888fce43b3f0e1e4ddfe800190"
+      ],
+      "v4_ctc.onnx": [
+        943816140,
+        "bb3bc1f8b7fb942e45a3e2dc3238a48ff51c8a12447249dabd26e835fec58aee"
+      ],
+      "v4_ctc_e2e_vocab.txt": [
+        843,
+        "c6a37fab667d53c37e66835c90083808daa116c3993c5e93ce518b5a3896de6e"
+      ],
+      "v4_ctc_vocab.txt": [
+        333,
+        "97cb664d8616a79bd32cec70a928613eda6792cf135f212c81cfc954ea32d1c1"
+      ],
+      "v4_rnnt_decoder.fp16.onnx": [
+        4620615,
+        "2a4589e9d052fcbe4f61d8bf45d5e11a69461646c526fe2adb41a8c4d5ad1246"
+      ],
+      "v4_rnnt_decoder.int8.onnx": [
+        2156674,
+        "259f18afbc933105c611b6b7fdd85984f97eddcabef59eef98efa2c744300231"
+      ],
+      "v4_rnnt_decoder.onnx": [
+        4620615,
+        "2a4589e9d052fcbe4f61d8bf45d5e11a69461646c526fe2adb41a8c4d5ad1246"
+      ],
+      "v4_rnnt_e2e_decoder.fp16.onnx": [
+        4620615,
+        "0dff58fd3ae31fb45eee39c31c4b1ceccba22af23ae86cd6363bf87596e6f0e3"
+      ],
+      "v4_rnnt_e2e_decoder.int8.onnx": [
+        2156674,
+        "1009d19ffe876f8fd1d9cf1b40cf6c0b722d717191a4fa7f034a45050698bba2"
+      ],
+      "v4_rnnt_e2e_decoder.onnx": [
+        4620615,
+        "0dff58fd3ae31fb45eee39c31c4b1ceccba22af23ae86cd6363bf87596e6f0e3"
+      ],
+      "v4_rnnt_e2e_joint.fp16.onnx": [
+        2724327,
+        "290ab323122f1c2381168000dc89d8fd172734f1480cf6ad8887353b865bfe4c"
+      ],
+      "v4_rnnt_e2e_joint.int8.onnx": [
+        704031,
+        "b8a9206d22d64530a1ec8171f5a346da40da12f7af5d3a02d49c6fd0e4b19d03"
+      ],
+      "v4_rnnt_e2e_joint.onnx": [
+        2724327,
+        "290ab323122f1c2381168000dc89d8fd172734f1480cf6ad8887353b865bfe4c"
+      ],
+      "v4_rnnt_e2e_vocab.txt": [
+        9982,
+        "4af4f59269ff664ea6a55838b12fa0cb5e07bd5e019202b4d38b3fbc9275e923"
+      ],
+      "v4_rnnt_encoder.fp16.onnx": [
+        473611549,
+        "b2aa1f45e7ccbd414373c9e30b9dee0c2b1e87e40deb048df41bf834b1f27f96"
+      ],
+      "v4_rnnt_encoder.int8.onnx": [
+        249687548,
+        "b345ead5a2f072d9a1d7f0ced832048add976e6f7c135a27688d6db60221c0d8"
+      ],
+      "v4_rnnt_encoder.onnx": [
+        943176567,
+        "401ab97114efab14de7e88a94a86e13e70867a38b065d1a1dd059e62bf94f26e"
+      ],
+      "v4_rnnt_joint.fp16.onnx": [
+        2724327,
+        "185f80acfc02fe10b007dbf2cfe918657d8116badecd4a970da3ea12f277c6d1"
+      ],
+      "v4_rnnt_joint.int8.onnx": [
+        703987,
+        "ee7fc8695ac57519b5b3d591feaadcf946700a3d9a16016fbec64f7187cde8e7"
+      ],
+      "v4_rnnt_joint.onnx": [
+        2724327,
+        "185f80acfc02fe10b007dbf2cfe918657d8116badecd4a970da3ea12f277c6d1"
+      ],
+      "v4_rnnt_vocab.txt": [
+        10789,
+        "531ead751cc5929eb9dc5876de762c6a428139218ccd13f6eb8e2cc5be362a5e"
+      ]
+    }
+  }
+}
