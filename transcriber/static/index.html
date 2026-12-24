@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/editor.css">
   <script defer src="/static/app.js"></script>
+  <script defer src="/static/sound.js"></script>
   <script defer src="/static/editor.js"></script>
   <script defer src="/static/library.js"></script>
   <script defer src="/static/compare.js"></script>
@@ -68,6 +69,36 @@
               <button id="stop-btn"><svg aria-hidden="true"><use href="/static/icons.svg#mic"/></svg> Остановить запись</button>
             </div>
           </div>
+          <details id="sound" class="drawer" hidden>
+            <summary>Звук и дорожки</summary>
+            <div class="tools">
+              <label>Профиль <select id="profile">
+                <option value="original">Без обработки</option><option value="auto">Автоматически</option>
+                <option value="dictation">Диктофон</option><option value="watch">Смарт-часы</option>
+                <option value="meeting">Совещание</option><option value="phone">Телефон</option>
+                <option value="street">Улица</option><option value="studio">Студия</option>
+              </select></label>
+              <label>Каналы <select id="channel">
+                <option value="both">Как в записи</option><option value="mix">Свести в моно</option>
+                <option value="left">Левый</option><option value="right">Правый</option>
+              </select></label>
+              <label>Дорожка <select id="track"><option value="1">Первая</option></select></label>
+            </div>
+            <details class="section-gap">
+              <summary>Настроить фильтры</summary>
+              <div id="effects" class="tools"></div>
+            </details>
+            <p class="hint">Проверьте запись, чтобы увидеть дорожки и сравнить первые 15 секунд. Для очереди настройки общие.</p>
+            <div class="tools">
+              <button id="analyze">Проверить и послушать</button>
+              <label><input id="full-audio" type="checkbox"> Проверить всю дорожку</label>
+            </div>
+            <p class="hint" id="sound-report" role="status"></p>
+            <div id="samples" hidden>
+              <label>До обработки<audio controls id="before-sample"></audio></label>
+              <label>После обработки<audio controls id="after-sample"></audio></label>
+            </div>
+          </details>
           <details id="benchmark" class="drawer" hidden>
             <summary>Тест моделей на этой записи</summary>
             <div class="tools" id="candidates"></div>

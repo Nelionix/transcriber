@@ -20,6 +20,7 @@ from .documents import FORMATS, Document
 from .engine import Engine
 from .rules import dictionary
 from .service import Transcriber, _title_from_filename
+from .sound import CHANNELS, EFFECTS, PROFILES, Sound
 from .storage import save_document
 
 logger = logging.getLogger("transcriber")
@@ -96,6 +97,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     files = subparsers.add_parser("files", help="Расшифровать аудиофайлы из командной строки")
     _add_common_model_args(files)
+    diagnostic = subparsers.add_parser("diagnose", help="Проверить аудио без загрузки модели")
+    diagnostic.add_argument("input", type=pathlib.Path)
+    diagnostic.add_argument(
+        "--full", action="store_true", help="Проверить декодирование всей дорожки"
+    )
+    for command in (files, diagnostic):
+        command.add_argument(
+            "--profile", choices=PROFILES, default="original", help="Профиль обработки звука"
+        )
+        command.add_argument(
+            "--channel", choices=CHANNELS, default="both", help="Оба канала, левый, правый или моно"
+        )
+        command.add_argument(
+            "--track", type=_positive_int, default=1, help="Номер звуковой дорожки с единицы"
+        )
+        for effect in EFFECTS:
+            command.add_argument("--" + effect, action=argparse.BooleanOptionalAction, default=None)
     files.add_argument("inputs", nargs="+", help="Аудиофайлы для расшифровки")
     files.add_argument(
         "-o",
@@ -215,6 +233,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv_list = ["serve"]
     if argv_list[0] not in (
         "files",
+        "diagnose",
         "ai",
         "benchmark",
         "serve",
@@ -230,6 +249,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--chunk-seconds должен быть от 5 до 600")
     if getattr(args, "resume", False) and getattr(args, "redact", False):
         parser.error("Для обезличивания отключите --resume, чтобы не сохранять исходный текст")
+    if args.command in ("diagnose", "files"):
+        if args.track > 128:
+            parser.error("--track должен быть от 1 до 128")
+        args.sound = Sound.model_validate({key: getattr(args, key) for key in Sound.model_fields})
+    if args.command == "diagnose":
+        from .audio import diagnose
+
+        try:
+            if not args.input.is_file():
+                raise ValueError("Файл не найден")
+            print(
+                json.dumps(
+                    diagnose(args.input, args.sound, args.full), ensure_ascii=False, indent=2
+                )
+            )
+            return _EXIT_OK
+        except (OSError, ValueError) as exc:
+            logger.error("%s", exc)
+            return _EXIT_FAILED
     if args.command == "ai":
         return _cmd_ai(args)
     if args.command == "benchmark":
@@ -463,6 +501,7 @@ def _cmd_files(args: argparse.Namespace) -> int:
                     audio_bytes,
                     filename=path.name,
                     resume=args.resume,
+                    sound=args.sound,
                     save=target is None and original,
                     speakers=_speakers_setting(args),
                     num_speakers=_num_speakers_setting(args),

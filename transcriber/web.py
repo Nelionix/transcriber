@@ -362,6 +362,35 @@ def create_app(
         finally:
             ai_gate.release()
 
+    @app.post("/api/audio")
+    async def inspect_audio(request: fastapi.Request, full: bool = False) -> fastapi.Response:
+        if not gate.acquire(blocking=False):
+            raise fastapi.HTTPException(409, "Сервер занят")
+        try:
+            if manager.busy:
+                raise fastapi.HTTPException(409, "Дождитесь завершения расшифровки")
+            with ExitStack() as resources:
+                try:
+                    async with asyncio.timeout(1800):
+                        fields, _, source = await read_upload(
+                            request, settings.max_upload_bytes, resources
+                        )
+                    sound = audio.Sound.model_validate_json(fields.get("sound", "{}"))
+                except TooLarge as exc:
+                    raise fastapi.HTTPException(413, str(exc)) from exc
+                except (TimeoutError, ValueError, LookupError) as exc:
+                    raise fastapi.HTTPException(400, "Проверьте файл и настройки звука") from exc
+                try:
+                    return JSONResponse(
+                        await asyncio.to_thread(audio.diagnose, source, sound, full, True)
+                    )
+                except audio.AudioDecodeError as exc:
+                    raise fastapi.HTTPException(400, str(exc)) from exc
+        except OSError as exc:
+            raise fastapi.HTTPException(507, "Проверьте доступ к временной папке") from exc
+        finally:
+            gate.release()
+
     @app.post("/api/benchmark")
     async def benchmark(request: fastapi.Request) -> fastapi.Response:
         from .benchmark import Trial, run
@@ -505,6 +534,10 @@ def create_app(
         resume = _TIMESTAMP_VALUES.get(fields.get("resume", "false").lower())
         if resume is None:
             return JSONResponse({"error": "Неверный режим восстановления"}, status_code=400)
+        try:
+            sound = audio.Sound.model_validate_json(fields.get("sound", "{}"))
+        except ValueError:
+            return JSONResponse({"error": "Проверьте настройки звука"}, status_code=400)
         owned = resources.pop_all()
         try:
             job = manager.submit(
@@ -512,6 +545,7 @@ def create_app(
                 filename=upload_filename,
                 resources=owned,
                 resume=resume,
+                sound=sound,
                 save=save,
                 vad=vad,
                 timestamps=timestamps,

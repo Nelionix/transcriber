@@ -301,6 +301,7 @@ class Transcriber:
         audio_bytes: audio.Media,
         *,
         resume: bool = False,
+        sound: audio.Sound | None = None,
         filename: str,
         vad: str | None = None,
         timestamps: bool | None = None,
@@ -343,6 +344,7 @@ class Transcriber:
                 audio_bytes,
                 (
                     "1.10",
+                    *((sound,) if sound and sound != audio.Sound() else ()),
                     settings.model,
                     settings.precision,
                     vad_id,
@@ -370,6 +372,7 @@ class Transcriber:
             seconds=settings.chunk_seconds,
             limit=settings.max_pcm_bytes,
             cancel=control.event,
+            sound=sound,
         )
         with contextlib.closing(reader):
             for samples, estimate in audio.speech_blocks(reader):

@@ -50,3 +50,7 @@ details + details { border-top: var(--line) solid var(--stroke); }
 #answer-text, #dialogue:not(:empty) { max-height: 50vh; overflow-y: auto; margin-block: var(--s4); background: var(--canvas); border-radius: var(--radius); padding: var(--s4); }
 #dialogue strong { color: var(--accent); }
 #dialogue p { margin-block: var(--s2) var(--s4); }
+#sound .hint, #samples { margin-top: var(--s4); }
+#samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--s4); font-size: var(--small); }
+#samples audio { margin-top: var(--s2); min-width: 0; }
+#effects label { flex: 1 1 17rem; justify-content: space-between; }

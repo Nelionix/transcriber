@@ -16,6 +16,7 @@ import psutil
 from .audio import Media, size
 from .config import limit_text
 from .service import Control, Transcriber, Transcript
+from .sound import Sound
 
 logger = logging.getLogger("transcriber")
 
@@ -103,6 +104,7 @@ class JobManager:
         num_speakers: int | None = None,
         save: bool = True,
         resume: bool = False,
+        sound: Sound | None = None,
         resources: ExitStack | None = None,
     ) -> Job:
         if size(audio) > self._max_upload_bytes:
@@ -130,6 +132,7 @@ class JobManager:
                     num_speakers,
                     save,
                     resume,
+                    sound,
                     resources,
                 ),
             )
@@ -154,6 +157,7 @@ class JobManager:
         num_speakers: int | None,
         save: bool,
         resume: bool,
+        sound: Sound | None,
         resources: ExitStack | None,
     ) -> None:
         with self._lock:
@@ -182,6 +186,7 @@ class JobManager:
                 save=save,
                 control=control,
                 resume=resume,
+                sound=sound,
             )
         except (ValueError, RuntimeError) as exc:
             error = str(exc)

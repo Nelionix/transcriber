@@ -118,11 +118,12 @@ function updateControls(name) {
     "model-select"]) elements[id].disabled = busy;
   elements.forget.disabled = busy || !recentJobs().length;
   document.querySelectorAll("nav button").forEach(button => { button.disabled = busy; });
-  elements["transcribe-btn"].disabled = busy || !state.file || !state.modelReady;
+  elements["transcribe-btn"].disabled = busy || elements.analyze.disabled || !state.file || !state.modelReady;
   elements["progress-block"].hidden = name !== "processing";
   elements["record-block"].hidden = name !== "recording";
   elements.empty.hidden = !!state.file || name === "recording";
   elements.preview.hidden = !state.file || name === "recording";
+  elements.sound.hidden = !state.file || busy || name === "done";
   elements.benchmark.hidden = !state.file || busy || name === "done";
   elements["pick-btn"].querySelector("span").textContent = state.file ? "Заменить файл" : "Выбрать файл";
   elements.sources.hidden = ["permission", "recording", "processing"].includes(name);
@@ -133,6 +134,7 @@ function updateControls(name) {
 }
 
 function releaseFile() {
+  resetSound(true);
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
@@ -562,7 +564,7 @@ async function prepareModel(id, precision, activate) {
 /* ---------- транскрибация ---------- */
 
 function startTranscribe(queued = false) {
-  if (isBusy(state.status) || !state.file || (!queued && !state.modelReady) || !canLeave()) return;
+  if (isBusy(state.status) || elements.analyze.disabled || !state.file || (!queued && !state.modelReady) || !canLeave()) return;
   state.retries = 0;
   state.result = null;
   rememberActive(null);
@@ -582,6 +584,8 @@ function startTranscribe(queued = false) {
   form.append("file", state.file);
   form.append("model", health.model.id);
   form.append("precision", health.model.precision);
+  resetSound(false);
+  form.append("sound", JSON.stringify(soundOptions()));
   form.append("resume", String(elements.resume.checked));
   form.append("save", String(elements.save.checked));
   form.append("vad", elements["vad-select"].value);

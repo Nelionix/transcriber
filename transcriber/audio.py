@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import io
 import json
 import logging
 import math
@@ -11,10 +13,13 @@ import pathlib
 import subprocess
 import tempfile
 import threading
+import wave
 from collections.abc import Generator, Iterator
 from typing import BinaryIO
 
 import numpy as np
+
+from .sound import Sound, measure
 
 logger = logging.getLogger("transcriber.audio")
 _TIMEOUT_S = 600
@@ -205,8 +210,16 @@ def stream(
     limit: int,
     cancel: threading.Event | None = None,
     hint: str | None = None,
+    sound: Sound | None = None,
+    preview: bool = False,
+    metadata: dict | None = None,
 ) -> Generator[tuple[np.ndarray, float], None, None]:
-    """One FFmpeg invocation per recording. Total PCM is bounded even for bad metadata."""
+    """Bound total PCM even for bad metadata. Only auto mode needs an extra sample."""
+    sound = sound or Sound()
+    profile = sound.profile
+    if profile == "auto":
+        analysis, _ = _analyze(source, sound, False, cancel)
+        profile = analysis["suggested"]
     if cancel and cancel.is_set():
         raise AudioDecodeError("Обработка отменена")
     try:
@@ -214,8 +227,28 @@ def stream(
             data = source if name == "pipe:0" and isinstance(source, bytes) else None
             options = _options(data is not None, hint)
             info = _probe(name, fds, data, options)
-            track = info["streams"][0]
-            channels = 2 if track.get("channels") == 2 else 1
+            if sound.track > len(info["streams"]):
+                raise AudioDecodeError(
+                    f"Дорожка {sound.track} отсутствует. Всего дорожек — {len(info['streams'])}."
+                )
+            track = info["streams"][sound.track - 1]
+            if metadata is not None:
+                metadata.update(info)
+            inputs = int(track.get("channels") or 1)
+            channels = 2 if inputs == 2 and sound.channel == "both" else 1
+            effects = []
+            if sound.channel in ("left", "right"):
+                index = int(sound.channel == "right")
+                if index >= inputs:
+                    raise AudioDecodeError("Нет правого канала. Выберите моно или левый канал.")
+                effects.append(f"pan=mono|c0=c{index}")
+            elif sound.channel == "mix":
+                effects.append("aformat=channel_layouts=mono")
+            filters = sound.filters(profile)
+            if filters:
+                effects.extend(
+                    ["aresample=16000", *filters.values(), "alimiter=limit=0.96:level=0:latency=1"]
+                )
             duration = float(track.get("duration") or info.get("format", {}).get("duration") or 0)
             if not math.isfinite(duration) or duration < 0:
                 duration = 0
@@ -234,7 +267,9 @@ def stream(
                 "-i",
                 name,
                 "-map",
-                "0:a:0",
+                f"0:a:{sound.track - 1}",
+                *(["-t", "15"] if preview else []),
+                *(["-filter_threads", "1", "-af", ",".join(effects)] if effects else []),
                 "-ac",
                 str(channels),
                 "-ar",
@@ -250,6 +285,64 @@ def stream(
         raise AudioDecodeError("Установите FFmpeg и ffprobe и повторите.") from exc
     except subprocess.TimeoutExpired as exc:
         raise AudioDecodeError("Превышено время проверки записи") from exc
+
+
+def _analyze(
+    source: Media, sound: Sound, full: bool, cancel: threading.Event | None = None
+) -> tuple[dict, np.ndarray]:
+    original = Sound(track=sound.track, channel=sound.channel)
+    info: dict = {}
+    first = None
+    length = 0
+    for samples, _ in stream(
+        source,
+        seconds=15,
+        limit=1920000,
+        sound=original,
+        preview=not full,
+        metadata=info,
+        cancel=cancel,
+    ):
+        if first is None:
+            first = samples
+        length += len(samples)
+    if first is None:
+        raise AudioDecodeError("Нет звука для анализа")
+    tracks = info["streams"][:128]
+    stats = measure(first, int(tracks[sound.track - 1].get("sample_rate") or 0))
+    stats.update(tracks=tracks, checked_s=round(length / 16000, 3), full=full)
+    return stats, first
+
+
+def _wav(data: np.ndarray) -> str:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setnchannels(data.shape[1])
+        wav.setsampwidth(2)
+        wav.setframerate(16000)
+        wav.writeframes((np.clip(data, -1, 1) * 32767).astype("<i2").tobytes())
+    return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def diagnose(source: Media, sound: Sound, full: bool, listen: bool = False) -> dict:
+    try:
+        stats, first = _analyze(source, sound, full)
+    except AudioDecodeError as exc:
+        if "Проверьте формат" in str(exc):
+            raise AudioDecodeError(
+                "Не удалось декодировать запись. Контейнер или дорожка повреждены "
+                "либо кодек не поддерживается. Проверьте копию оригинала и версию FFmpeg."
+            ) from exc
+        raise
+    profile = stats["suggested"] if sound.profile == "auto" else sound.profile
+    stats.update(profile=profile, effects=list(sound.filters(profile)))
+    if listen:
+        resolved = sound.model_copy(update={"profile": profile})
+        after = np.concatenate(
+            [s for s, _ in stream(source, seconds=15, limit=1920000, sound=resolved, preview=True)]
+        )
+        stats.update(before=_wav(first), after=_wav(after))
+    return stats
 
 
 def decode_channels(
