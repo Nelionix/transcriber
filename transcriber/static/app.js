@@ -846,6 +846,7 @@ elements.edit.addEventListener("click", () => {
   elements.extensions.hidden = edit;
   elements.format.hidden = edit;
   elements.editor.hidden = !edit;
+  if (edit && editing) { editing = false; renderLines(); }
   elements["edit-tools"].hidden = edit;
   elements["name-fields"].hidden = true;
   elements["result-text"].hidden = edit;

@@ -54,3 +54,38 @@ details + details { border-top: var(--line) solid var(--stroke); }
 #samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--s4); font-size: var(--small); }
 #samples audio { margin-top: var(--s2); min-width: 0; }
 #effects label { flex: 1 1 17rem; justify-content: space-between; }
+#cue-tools, #corrections {
+  margin-block: var(--s2); padding: var(--s3); background: var(--subtle);
+  border-radius: var(--radius); font-size: var(--small); white-space: normal;
+}
+#cue-tools .tools { margin: 0 0 var(--s2); gap: var(--s2); }
+#cue-tools input[type=number] { width: 7rem; }
+#cue-tools button, #cue-tools select { width: auto; font-size: var(--small); }
+#comment, #find, #substitute { flex: 1 1 12rem; }
+#result-text .selected-cue textarea, #result-text .inspecting { outline: var(--focus) solid var(--accent); }
+#result-text .annotation { display: block; color: var(--accent); font-size: var(--small); margin-top: var(--s2); }
+#result-text .uncertain :is(.seek,.timestamp) { text-decoration: underline wavy var(--error); text-underline-offset: var(--s1); }
+#changes { overflow: auto; max-height: 20rem; overflow-wrap: anywhere; }
+#changes label { display: block; padding: var(--s2); }
+#changes del, #changes ins { display: block; margin-inline-start: var(--s5); text-decoration: none; }
+#changes del { color: var(--secondary); }
+#changes ins { color: var(--ok); font-weight: var(--strong); }
+#extensions .hint { margin-top: var(--s3); }
+@media (max-width: 40rem) {
+  #result-text p:has(textarea) { display: block; }
+  #result-text p > span:has(textarea) { display: block; }
+  #cue-tools .tools label { justify-content: space-between; flex: 1 1 100%; }
+}
+@media print {
+  #result-text .annotation, #cue-tools { display: none; }
+  #result-text .uncertain :is(.seek,.timestamp) { text-decoration: none; }
+}
+@media screen and (min-width: 46rem) {
+  #extensions { display: flex; flex-wrap: wrap; column-gap: var(--s6); }
+  #extensions details { border: 0; min-width: 0; }
+  #extensions details[open] { flex: 1 0 100%; max-width: 100%; }
+  #extensions summary { font-size: var(--small); }
+}
+#proof-nav { white-space: normal; gap: var(--s2); background: var(--tint); padding: var(--s2); border-radius: var(--radius); }
+#reason { flex: 1 1 8rem; }
+#result-text .inspecting { border-radius: var(--radius-sm); outline-offset: var(--s2); }

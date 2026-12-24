@@ -437,7 +437,7 @@ def create_app(
         if fmt not in FORMATS:
             raise fastapi.HTTPException(400, "Неизвестный формат")
         try:
-            document = Document.model_validate_json(await _json_body(request))
+            document = Document.model_validate_json(await _json_body(request, 32 * 1024**2))
             data = await asyncio.to_thread(document.export, fmt)
         except ValueError as exc:
             raise fastapi.HTTPException(400, "Проверьте текст и метки времени") from exc

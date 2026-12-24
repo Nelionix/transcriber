@@ -138,8 +138,7 @@ ui["apply-dictionary"].onclick = async () => {
     let count = 0;
     doc.paragraphs.forEach((p,i) => {
       if (p.text !== data.paragraphs[i].text) {
-        p.text = data.paragraphs[i].text;
-        p.words = [];
+        setCueText(p, data.paragraphs[i].text);
         count++;
       }
     });

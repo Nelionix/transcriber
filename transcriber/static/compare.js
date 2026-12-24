@@ -111,8 +111,7 @@ function addAlternative(p, body) {
   }
   button("Слушать", () => playFrom(p.start,p.end));
   if (alt.text) button("Принять вариант", () => {
-    p.text = alt.text;
-    p.words = [];
+    setCueText(p, alt.text);
     alternatives.delete(p);
     documentChanged();
     renderLines();
@@ -132,7 +131,7 @@ ui["retry-asr"].onclick = async () => {
     ui.comparison.textContent = "Выберите модель и фрагмент с речью.";
     return;
   }
-  if (doc.channel_mode && !parts.every(p => p.speaker === parts[0].speaker)) {
+  if (doc.channel_mode && !parts.every(p => p.channel === parts[0].channel)) {
     ui.comparison.textContent = "Для раздельных каналов выберите реплики одного говорящего.";
     return;
   }
@@ -141,7 +140,7 @@ ui["retry-asr"].onclick = async () => {
     trial.start = parts[0].start;
     trial.end = Math.max(...parts.map(p => p.end));
   }
-  if (doc.channel_mode && parts.every(p => p.speaker === parts[0].speaker)) trial.channel = parts[0].speaker;
+  if (doc.channel_mode && parts.every(p => p.channel === parts[0].channel)) trial.channel = parts[0].channel;
   ui["retry-asr"].disabled = true;
   ui.comparison.textContent = "Распознаём выбранный отрезок…";
   try {

@@ -16,6 +16,8 @@
   <script defer src="/static/compare.js"></script>
   <script defer src="/static/privacy.js"></script>
   <script defer src="/static/assistant.js"></script>
+  <script defer src="/static/text.js"></script>
+  <script defer src="/static/studio.js"></script>
 </head>
 <body data-state="idle">
   <header>
@@ -205,6 +207,10 @@
         </div>
         <div id="listening">
           <canvas id="signal" aria-label="Звуковая волна. Потяните для выделения фрагмента"></canvas>
+          <div id="wave-info" class="tools" hidden>
+            <span class="hint" id="wave-label"></span>
+            <button id="return-cue">К реплике</button>
+          </div>
           <div id="result-player"></div>
           <div class="tools">
             <button id="fragment" hidden></button><button id="unselect" hidden>Снять выделение</button>
@@ -214,13 +220,82 @@
         </div>
         <div class="tools" id="edit-tools">
           <button id="inline-edit" aria-pressed="false">Править реплики</button>
+          <button id="undo" title="Ctrl+Z" disabled>Отменить</button>
+          <button id="redo" title="Ctrl+Shift+Z" disabled>Повторить</button>
           <button id="keep">В библиотеку</button>
           <button id="names" hidden>Имена говорящих</button>
           <label id="relink" class="button" hidden>Подключить аудио<input type="file" id="link-file" accept="audio/*,video/*"></label>
           <span id="edit-state" class="hint"></span>
         </div>
         <div class="tools" id="name-fields" hidden></div>
+        <div id="cue-tools" hidden>
+          <div class="tools">
+            <label>Говорящий <select id="voice"></select></label>
+            <button id="split">Разделить у курсора</button>
+            <button id="merge">Слить со следующей</button>
+          </div>
+          <div class="tools">
+            <label>С <input type="number" step="0.01" min="0" id="cue-start" aria-label="Начало, секунды"></label>
+            <label>До <input type="number" step="0.01" min="0" id="cue-end" aria-label="Конец, секунды"></label>
+            <button id="wave-edit">Границы на волне</button>
+            <button id="bookmark" aria-pressed="false">Закладка</button>
+            <input id="comment" maxlength="1000" placeholder="Комментарий к реплике" aria-label="Комментарий к реплике">
+          </div>
+          <span id="cue-message" class="hint" role="status"></span>
+          <span class="hint">Закладки и комментарии сохраняются в библиотеке и JSON.</span>
+        </div>
+        <span class="tools" id="proof-nav" hidden>
+          <span id="reason" class="hint"></span>
+          <button id="prev-issue" title="Alt+↑">Назад</button>
+          <button id="next-issue" title="Alt+↓">Далее</button>
+          <button id="correct-issue">Править</button>
+        </span>
         <div id="extensions">
+          <details id="proof">
+            <summary>Корректура <span id="issues"></span></summary>
+            <div class="tools">
+              <select id="proof-mode" aria-label="Что проверить">
+                <option value="issues">Сомнительные места</option>
+                <option value="bookmarks">Закладки и заметки</option>
+                <option value="all">Все реплики</option>
+              </select>
+              <button id="back-cue">Назад</button><button id="next-cue">Далее</button>
+              <label>Контекст <select id="context-seconds">
+                <option value="0">Без запаса</option><option value="2" selected>±2 с</option><option value="5">±5 с</option>
+              </select></label>
+              <button id="listen-cue">Слушать</button>
+              <button id="checked">Проверено</button>
+            </div>
+            <p class="hint">Alt+↑ и Alt+↓ для перехода. Подсветка основана на признаках в тексте и расхождениях моделей.</p>
+            <p class="hint" id="proof-note" role="status"></p>
+          </details>
+          <details id="cleanup">
+            <summary>Поиск и правка текста</summary>
+            <div class="tools">
+              <input id="find" type="search" placeholder="Найти в репликах" aria-label="Найти в репликах" maxlength="500">
+              <input id="substitute" placeholder="Заменить на" aria-label="Заменить на" maxlength="500">
+              <button id="find-next">Найти далее</button><button id="replace-all">Заменить всё</button>
+            </div>
+            <div class="tools">
+              <label><input id="fillers" type="checkbox"> Убрать слова-паразиты</label>
+              <label><input id="duplicates" type="checkbox"> Убрать повторы</label>
+              <label><input id="numerals" type="checkbox"> Числа, даты и суммы цифрами</label>
+              <button id="normalize-text">Посмотреть правки</button>
+            </div>
+            <p class="hint" id="matches" role="status"></p>
+            <div id="corrections" hidden>
+              <div id="changes"></div>
+              <div class="tools"><button id="accept-changes" class="primary">Применить</button><button id="reject-changes">Отмена</button></div>
+            </div>
+          </details>
+          <details id="versions">
+            <summary>История правок</summary>
+            <div class="tools">
+              <select id="snapshots" aria-label="Версия документа"></select>
+              <button id="restore">Восстановить версию</button>
+            </div>
+            <p class="hint">Последние 30 версий реплик. Чтобы сохранить их в этом браузере, добавьте документ в библиотеку.</p>
+          </details>
           <details id="compare" hidden>
             <summary>Проверить другой моделью</summary>
             <div class="tools">

@@ -17,12 +17,23 @@ from .service import Transcript
 FORMATS = ("md", "txt", "json", "docx", "srt", "vtt")
 
 
+class TimedWord(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    start: float = Field(ge=0, le=1e7)
+    end: float = Field(ge=0, le=1e7)
+    text: str
+    estimated: bool = False
+
+
 class Cue(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     start: float = Field(ge=0, le=1e7)
     end: float = Field(ge=0, le=1e7)
     speaker: str = Field(default="", max_length=100)
     text: str
+    words: list[TimedWord] = Field(default_factory=list)
+    bookmark: bool = False
+    comment: str = ""
 
     @model_validator(mode="after")
     def ordered(self) -> Self:
@@ -47,17 +58,28 @@ class Document(BaseModel):
         for p in result.paragraphs:
             name = f"Говорящий {p.speaker}" if p.speaker else "Говорящий не определён"
             paragraphs.append(
-                Cue(start=p.start, end=p.end, text=p.text, speaker=name if labels else "")
+                Cue(
+                    start=p.start,
+                    end=p.end,
+                    text=p.text,
+                    speaker=name if labels else "",
+                    words=[TimedWord(start=w.start, end=w.end, text=w.text) for w in p.words],
+                )
             )
         return cls(title=result.title, timestamps=result.timestamps, paragraphs=paragraphs)
 
     def replace_terms(self, rules: str, redact: bool = False) -> None:
         apply = dictionary(rules)
         for p in self.paragraphs:
-            p.text = apply(p.text)
+            updated = apply(p.text)
+            if updated != p.text or redact:
+                p.words.clear()
+            p.text = updated
             if redact:
                 p.text = mask(p.text)
                 p.speaker = ""
+                p.comment = ""
+                p.bookmark = False
         if redact:
             self.title = "Обезличено"
 
@@ -88,21 +110,36 @@ def _time(ms: int, vtt: bool) -> str:
 
 
 def _subtitles(paragraphs: list[Cue], vtt: bool) -> Iterator[str]:
-    """Split long edited paragraphs proportionally, preserving paragraph bounds."""
+    """Use word starts for internal boundaries, with proportional fallback."""
     if vtt:
         yield "WEBVTT"
     index = 0
     for p in sorted(paragraphs, key=lambda x: x.start):
         if not p.text.strip():
             continue
-        lines = textwrap.wrap(" ".join(p.line(False).split()), width=42)
+        timed = bool(p.words) and [word.text for word in p.words] == p.text.split()
+        lines = textwrap.wrap(
+            " ".join(p.line(False).split()),
+            width=42,
+            break_long_words=not timed,
+            break_on_hyphens=not timed,
+        )
         blocks = ["\n".join(lines[i : i + 2]) for i in range(0, len(lines), 2)]
         start = round(p.start * 1000)
         duration = max(len(blocks), round(p.end * 1000) - start)
+        boundary = start
+        offset = -len(p.speaker.split())
         for i, block in enumerate(blocks):
             index += 1
-            left = _time(start + i * duration // len(blocks), vtt)
-            right = _time(start + (i + 1) * duration // len(blocks), vtt)
+            left = _time(boundary, vtt)
+            offset += len(block.split())
+            candidate = start + (i + 1) * duration // len(blocks)
+            if timed and i + 1 < len(blocks) and 0 < offset < len(p.words):
+                point = round(p.words[offset].start * 1000)
+                if boundary < point < start + duration:
+                    candidate = point
+            boundary = min(start + duration - (len(blocks) - i - 1), max(boundary + 1, candidate))
+            right = _time(boundary, vtt)
             text = html.escape(block, quote=False)
             yield ("" if vtt else f"{index}\n") + f"{left} --> {right}\n{text}"
 

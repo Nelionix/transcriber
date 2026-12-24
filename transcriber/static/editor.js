@@ -11,7 +11,7 @@ let activeWord;
 
 function speakerName(p) {
   const doc = state.result;
-  if (!(doc.num_speakers > 1)) return "";
+  if (!(doc.num_speakers > 1) && !p.manualSpeaker) return "";
   return doc.names[p.speaker]?.trim() || (p.speaker ? "Говорящий " + p.speaker : "Говорящий не определён");
 }
 
@@ -29,10 +29,11 @@ function lines(markdown, times = state.result.timestamps) {
   });
 }
 
-function documentChanged() {
+function documentChanged(label = "Правка текста", group = null) {
   const doc = state.result;
   resetAssistant();
   resetReview();
+  revisionChanged(label, group);
   doc.changed = doc.unsaved = state.dirty = true;
   doc.text = lines(false).join("\n\n");
   doc.markdown = "# " + doc.title + "\n\n" + lines(true).join("\n\n") + "\n";
@@ -56,10 +57,13 @@ async function postJSON(path, data) {
   return response;
 }
 
-function exportDocument() {
+function exportDocument(fmt) {
   const {title, timestamps, paragraphs} = state.result;
   return {title, timestamps, paragraphs: paragraphs.map(p => ({
-    start: p.start, end: p.end, text: p.text, speaker: speakerName(p)
+    start: p.start, end: p.end, text: p.text, speaker: speakerName(p),
+    words: ["json","srt","vtt"].includes(fmt) ? p.words : undefined,
+    comment: fmt === "json" ? p.comment : undefined,
+    bookmark: fmt === "json" ? p.bookmark : undefined
   }))};
 }
 
@@ -75,15 +79,18 @@ ui["download-btn"].onclick = async event => {
   }
   try {
     const snapshot = doc.markdown;
-    const data = fmt === "md" ? snapshot : await (await postJSON("/api/export/" + fmt, exportDocument())).blob();
+    const version = doc.versions[doc.versionIndex];
+    const data = fmt === "md" ? snapshot : await (await postJSON("/api/export/" + fmt, exportDocument(fmt))).blob();
     saveBlob(data, doc.title + "." + fmt);
-    if (doc !== state.result || snapshot !== doc.markdown) return;
+    if (doc !== state.result || snapshot !== doc.markdown || version !== doc.versions[doc.versionIndex]) return;
   } catch (error) {
     setStatus("Не удалось скачать документ. " + error.message);
     return;
   }
-  state.result.unsaved = false;
-  state.dirty = !!state.result.rawDirty;
+  const annotations = fmt !== "json" && !doc.stored && doc.paragraphs.some(p => p.bookmark || p.comment);
+  doc.unsaved = annotations;
+  state.dirty = !!doc.rawDirty || annotations;
+  if (annotations) ui["edit-state"].textContent = "Для сохранения заметок скачайте JSON или добавьте документ в библиотеку.";
 };
 
 function playFrom(start, end = null) {
@@ -96,17 +103,18 @@ function playFrom(start, end = null) {
 function renderLines() {
   const doc = state.result;
   const container = ui["result-text"];
+  ui["cue-tools"].hidden = true;
   container.replaceChildren();
   ui["inline-edit"].setAttribute("aria-pressed", String(editing));
   ui["inline-edit"].textContent = editing ? "Готово" : "Править реплики";
-  for (const p of doc.paragraphs) {
+  for (const [i,p] of doc.paragraphs.entries()) {
     const line = document.createElement("p");
     const seek = document.createElement(state.file ? "button" : "time");
     seek.className = state.file ? "seek" : "timestamp";
     seek.textContent = formatSeconds(p.start);
     if (state.file) {
       seek.setAttribute("aria-label", "Слушать с " + seek.textContent);
-      seek.onclick = () => playFrom(p.start);
+      seek.onclick = () => { selectCue(i); playFrom(p.start); };
     }
     const body = document.createElement("span");
     const name = speakerName(p);
@@ -121,10 +129,11 @@ function renderLines() {
       input.value = p.text;
       input.setAttribute("aria-label", "Реплика " + stamp(p.start));
       input.oninput = () => {
-        p.text = input.value;
-        p.words = [];
-        documentChanged();
+        setCueText(p, input.value);
+        documentChanged("Текст реплики", input);
+        decorateCue(line, p);
       };
+      input.onfocus = () => selectCue(i);
       body.append(input);
     } else if (p.words?.length && p.words.map(w => w.text).join(" ") === p.text) {
       p.words.forEach((word, i) => {
@@ -138,15 +147,19 @@ function renderLines() {
     } else body.append(p.text);
     if (!editing) addAlternative(p, body);
     line.append(seek, body);
+    decorateCue(line,p);
+    line.onclick = event => { if (!event.target.closest("button,select,input")) selectCue(i); };
     container.append(line);
   }
   if (!doc.paragraphs.length) container.textContent = doc.text;
+  syncStudio();
   highlight();
 }
 
 function initEditor(doc) {
   editing = false;
   doc.names ||= {};
+  initStudio(doc);
   initComparison(doc);
   resetAssistant();
   ui.assistant.open = false;
@@ -154,10 +167,22 @@ function initEditor(doc) {
   ui["mask-rules"].value = "";
   ui.privacy.open = false;
   ui["edit-state"].textContent = "";
+  setupNames(doc);
+  ui.listening.hidden = !state.file;
+  ui.relink.hidden = !!state.file || !!doc.masked;
+  audio.playbackRate = Number(ui.speed.value);
+  stopAt = dragStart = null;
+  selectRange(null);
+  renderLines();
+}
+
+function setupNames(doc) {
+  ui["speakers-count"].hidden = !doc.num_speakers;
+  ui["speakers-count"].textContent = doc.num_speakers ? "Говорящих — " + doc.num_speakers : "";
   ui["name-fields"].replaceChildren();
   ui["name-fields"].hidden = true;
   ui["edit-tools"].hidden = false;
-  ui.names.hidden = !(doc.num_speakers > 1);
+  ui.names.hidden = !(doc.num_speakers > 1 || doc.paragraphs.some(p => p.manualSpeaker));
   ui["inline-edit"].disabled = !doc.paragraphs.length;
   for (let n = 1; n <= doc.num_speakers; n++) {
     const input = document.createElement("input");
@@ -167,17 +192,11 @@ function initEditor(doc) {
     label.append("Говорящий " + n, input);
     input.oninput = () => {
       doc.names[n] = input.value;
-      documentChanged();
+      documentChanged("Имя говорящего", input);
       renderLines();
     };
     ui["name-fields"].append(label);
   }
-  ui.listening.hidden = !state.file;
-  ui.relink.hidden = !!state.file || !!doc.masked;
-  audio.playbackRate = Number(ui.speed.value);
-  stopAt = dragStart = null;
-  selectRange(null);
-  renderLines();
 }
 
 ui["inline-edit"].onclick = () => { editing = !editing; renderLines(); };
@@ -218,6 +237,7 @@ function draw() {
   }
   ctx.fillStyle = color("ink");
   ctx.fillRect(elapsed, 0, 2 * devicePixelRatio, h);
+  drawHandles(ctx, scale, h, color("ink"));
 }
 
 function selectRange(range) {
@@ -235,12 +255,14 @@ function position(event) {
 }
 signal.onpointerdown = event => {
   signal.setPointerCapture(event.pointerId);
-  dragStart = position(event);
+  if (!grabHandle(event)) dragStart = position(event);
 };
 signal.onpointermove = event => {
+  if (moving) return moveHandle(event);
   if (dragStart != null) selectRange([dragStart, position(event)].sort((a,b) => a-b));
 };
 signal.onpointerup = event => {
+  if (moving) return finishHandle(event);
   if (dragStart == null) return;
   const end = position(event);
   if (Math.abs(end - dragStart) < .15) {
@@ -249,7 +271,12 @@ signal.onpointerup = event => {
   } else selectRange([dragStart, end].sort((a,b) => a-b));
   dragStart = null;
 };
-signal.onpointercancel = () => { dragStart = null; selectRange(null); };
+signal.onpointercancel = () => {
+  if (moving) showTimes(currentCue());
+  moving = null;
+  dragStart = null;
+  selectRange(null);
+};
 ui.fragment.onclick = () => playFrom(...selection);
 ui.unselect.onclick = () => { stopAt = null; selectRange(null); };
 new ResizeObserver(draw).observe(signal);
