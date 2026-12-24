@@ -47,7 +47,8 @@ class Settings:
     channel_split: bool = True
     # Верхняя граница ручного числа говорящих (проверка в service и web).
     max_speakers: int = 20
-    max_upload_bytes: int = 256 * 1024**2
+    max_upload_bytes: int = 8192 * 1024**2
+    chunk_seconds: int = 120
     max_pcm_bytes: int = 512 * 1024**2
     sample_rate: int = 16000
     threads: int | None = dataclasses.field(default_factory=_cpu_threads)

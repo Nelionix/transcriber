@@ -6,13 +6,17 @@ import asyncio
 import email.parser
 import email.policy
 import io
-from typing import Any
+import pathlib
+import tempfile
+from contextlib import ExitStack
+from typing import Any, BinaryIO
 
 from fastapi import Request
 from python_multipart import MultipartParser
 from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import parse_options_header
 
+from .audio import Media
 from .config import limit_text
 
 OVERHEAD = 64 * 1024
@@ -23,11 +27,11 @@ class TooLarge(ValueError):
 
 
 class Form:
-    def __init__(self, limit: int):
+    def __init__(self, limit: int, stream: BinaryIO | None = None):
         self.limit = limit
         self.fields: dict[str, str] = {}
         self.filename: str | None = None
-        self.audio = io.BytesIO()
+        self.audio: BinaryIO = stream or io.BytesIO()
         self.done = False
         self.parts = 0
         self.in_value = False
@@ -93,7 +97,9 @@ class Form:
         self.done = True
 
 
-async def read_upload(request: Request, limit: int) -> tuple[dict[str, str], str, bytes]:
+async def read_upload(
+    request: Request, limit: int, resources: ExitStack
+) -> tuple[dict[str, str], str, Media]:
     cap = limit + OVERHEAD
     length = int(request.headers.get("content-length", "0"))
     if length > cap:
@@ -102,7 +108,15 @@ async def read_upload(request: Request, limit: int) -> tuple[dict[str, str], str
     boundary = params.get(b"boundary", b"")
     if length < 0 or mime != b"multipart/form-data" or not 1 <= len(boundary) <= 70:
         raise ValueError
-    form = Form(limit)
+    path = None
+    sink: BinaryIO
+    if not length or length > 16 * 1024**2:
+        folder = resources.enter_context(tempfile.TemporaryDirectory(prefix="transcriber-"))
+        path = pathlib.Path(folder) / "audio"
+        sink = resources.enter_context(path.open("xb"))
+    else:
+        sink = io.BytesIO()
+    form = Form(limit, sink)
     callbacks: Any = {
         "on_part_begin": form.begin,
         "on_header_begin": form.header_begin,
@@ -131,4 +145,8 @@ async def read_upload(request: Request, limit: int) -> tuple[dict[str, str], str
     parser.finalize()
     if not form.done:
         raise ValueError
-    return form.fields, form.filename or "", form.audio.getvalue()
+    if isinstance(sink, io.BytesIO):
+        return form.fields, form.filename or "", sink.getvalue()
+    sink.close()
+    assert path is not None
+    return form.fields, form.filename or "", path

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import contextlib
-import io
+import json
 import logging
+import math
 import os
 import pathlib
 import subprocess
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from typing import BinaryIO
 
 import numpy as np
@@ -29,8 +30,18 @@ class AudioDecodeError(ValueError):
     """Readable audio input error."""
 
 
+Media = bytes | pathlib.Path
+
+
+def size(source: Media) -> int:
+    return len(source) if isinstance(source, bytes) else source.stat().st_size
+
+
 @contextlib.contextmanager
-def _source(source: bytes) -> Iterator[tuple[str, tuple[int, ...]]]:
+def _source(source: Media) -> Iterator[tuple[str, tuple[int, ...]]]:
+    if isinstance(source, pathlib.Path):
+        yield str(source.resolve()), ()
+        return
     # The MOV demuxer may need to seek backwards from a trailing moov atom.
     if hasattr(os, "memfd_create") and pathlib.Path("/proc/self/fd").is_dir():
         fd = os.memfd_create("audio", os.MFD_CLOEXEC)
@@ -71,13 +82,14 @@ def _drain_errors(stream: BinaryIO, diagnostic: bytearray) -> None:
         diagnostic.extend(chunk[: 1024 - len(diagnostic)])
 
 
-def _read_pcm(
+def _blocks(
     cmd: list[str],
     fds: tuple[int, ...],
     stdin_data: bytes | None,
+    block_bytes: int,
     limit: int,
     cancel: threading.Event | None,
-) -> bytes:
+) -> Iterator[bytes]:
     # Bound output even if a container has no trustworthy duration metadata.
     with subprocess.Popen(
         cmd,
@@ -92,8 +104,12 @@ def _read_pcm(
         expired = threading.Event()
         finished = threading.Event()
 
+        waiting = threading.Event()
+
         def watch() -> None:
-            for _ in range(_TIMEOUT_S * 5):
+            ticks = 0
+            while ticks < _TIMEOUT_S * 5:
+                ticks = ticks + 1 if waiting.is_set() else 0
                 if finished.wait(0.2):
                     return
                 if cancel and cancel.is_set():
@@ -107,28 +123,31 @@ def _read_pcm(
         if stdin_data is not None:
             threading.Thread(target=_feed, args=(proc, stdin_data), daemon=True).start()
         try:
-            pcm = io.BytesIO()
-            while chunk := proc.stdout.read(256 * 1024):
+            total = 0
+            waiting.set()
+            while chunk := proc.stdout.read(block_bytes):
+                waiting.clear()
                 if cancel and cancel.is_set():
                     raise AudioDecodeError("Обработка отменена")
-                if pcm.tell() + len(chunk) > limit:
+                total += len(chunk)
+                if total > limit:
                     raise AudioDecodeError(
                         "Запись слишком длинная для лимита памяти. Разделите ее на части."
                     )
-                pcm.write(chunk)
+                yield chunk
+                waiting.set()
             code = proc.wait()
             if expired.is_set():
                 raise AudioDecodeError("Декодирование прервано")
-            if code or not pcm.tell():
+            if code or not total:
                 errors.join()
                 logger.warning(
                     "FFmpeg завершил декодирование с кодом %d, получено %d байт PCM. %r",
                     code,
-                    pcm.tell(),
+                    total,
                     diagnostic.decode("utf-8", "replace").strip(),
                 )
                 raise AudioDecodeError("Не удалось прочитать аудиофайл. Проверьте формат записи.")
-            return pcm.getvalue()
         finally:
             finished.set()
             if proc.poll() is None:
@@ -136,59 +155,82 @@ def _read_pcm(
             errors.join()
 
 
-def decode_channels(
-    source: bytes,
+def _options(pipe: bool, hint: str | None = None) -> list[str]:
+    options = [
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "pipe" if pipe else "file",
+        "-format_whitelist",
+        _FORMATS,
+    ]
+    if hint:
+        options.extend(["-f", hint])
+    return options
+
+
+def _probe(name: str, fds: tuple[int, ...], data: bytes | None, options: list[str]) -> dict:
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            *options,
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "format=duration:stream=index,channels,sample_rate,codec_name,duration:stream_tags=language",
+            "-of",
+            "json",
+            name,
+        ],
+        input=data,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+        pass_fds=fds,
+        check=False,
+    )
+    if probe.returncode:
+        logger.warning("ffprobe не смог прочитать контейнер, код %d", probe.returncode)
+        raise AudioDecodeError("Не удалось прочитать аудиофайл. Проверьте формат записи.")
+    meta: dict = json.loads(probe.stdout)
+    if not meta.get("streams"):
+        raise AudioDecodeError("Не удалось прочитать аудиофайл. Нет звуковой дорожки.")
+    return meta
+
+
+def stream(
+    source: Media,
     *,
-    hint: str | None = None,
-    limit: int = DEFAULT_PCM_LIMIT,
+    seconds: int,
+    limit: int,
     cancel: threading.Event | None = None,
-) -> np.ndarray:
-    """Decode 16 kHz float32. Only a genuine stereo source can use channel mode."""
+    hint: str | None = None,
+) -> Generator[tuple[np.ndarray, float], None, None]:
+    """One FFmpeg invocation per recording. Total PCM is bounded even for bad metadata."""
     if cancel and cancel.is_set():
         raise AudioDecodeError("Обработка отменена")
     try:
         with _source(source) as (name, fds):
-            stdin_data = source if name == "pipe:0" else None
-            options = [
-                "-v",
-                "error",
-                "-protocol_whitelist",
-                "pipe" if stdin_data is not None else "file",
-                "-format_whitelist",
-                _FORMATS,
-            ]
-            if hint:
-                options.extend(["-f", hint])
-            probe = subprocess.run(
-                [
-                    "ffprobe",
-                    *options,
-                    "-select_streams",
-                    "a:0",
-                    "-show_entries",
-                    "stream=channels",
-                    "-of",
-                    "csv=p=0",
-                    name,
-                ],
-                input=stdin_data,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-                pass_fds=fds,
-                check=False,
-            )
-            if probe.returncode:
-                logger.warning("ffprobe не смог прочитать контейнер, код %d", probe.returncode)
-                raise AudioDecodeError("Не удалось прочитать аудиофайл. Проверьте формат записи.")
-            if not probe.stdout.strip():
-                raise AudioDecodeError("Не удалось прочитать аудиофайл. Нет звуковой дорожки.")
-            channels = 2 if probe.stdout.splitlines()[0].split(b",")[0] == b"2" else 1
+            data = source if name == "pipe:0" and isinstance(source, bytes) else None
+            options = _options(data is not None, hint)
+            info = _probe(name, fds, data, options)
+            track = info["streams"][0]
+            channels = 2 if track.get("channels") == 2 else 1
+            duration = float(track.get("duration") or info.get("format", {}).get("duration") or 0)
+            if not math.isfinite(duration) or duration < 0:
+                duration = 0
+            frame = channels * 4
+            rate = 16000 * frame
+            block = min(seconds * rate, limit // frame * frame)
+            if block < 1 or (seconds and block < rate):
+                raise AudioDecodeError("Лимит PCM меньше одной секунды звука")
             cmd = [
                 "ffmpeg",
                 "-nostdin",
                 "-xerror",
                 *options,
+                "-threads",
+                "1",
                 "-i",
                 name,
                 "-map",
@@ -201,12 +243,34 @@ def decode_channels(
                 "f32le",
                 "pipe:1",
             ]
-            pcm = _read_pcm(cmd, fds, stdin_data, limit, cancel)
+            maximum = 24 * 3600 * rate
+            for raw in _blocks(cmd, fds, data, block, maximum, cancel):
+                yield np.frombuffer(raw, dtype="<f4").reshape(-1, channels), duration
     except FileNotFoundError as exc:
         raise AudioDecodeError("Установите FFmpeg и ffprobe и повторите.") from exc
     except subprocess.TimeoutExpired as exc:
         raise AudioDecodeError("Превышено время проверки записи") from exc
-    return np.frombuffer(pcm, dtype="<f4").reshape(-1, channels)
+
+
+def decode_channels(
+    source: Media,
+    *,
+    hint: str | None = None,
+    limit: int = DEFAULT_PCM_LIMIT,
+    cancel: threading.Event | None = None,
+) -> np.ndarray:
+    parts = []
+    total = 0
+    for samples, _ in stream(
+        source, seconds=15, limit=max(limit, 128000), hint=hint, cancel=cancel
+    ):
+        total += samples.nbytes
+        if total > limit:
+            raise AudioDecodeError(
+                "Запись слишком длинная для лимита памяти. Разделите ее на части."
+            )
+        parts.append(samples)
+    return parts[0] if len(parts) == 1 else np.concatenate(parts)
 
 
 def decode(source: bytes, *, hint: str | None = None) -> np.ndarray:
@@ -276,3 +340,27 @@ def is_channel_split(stereo: np.ndarray, sample_rate: int = 16000) -> bool:
 def duration_s(waveform: np.ndarray, sample_rate: int = 16000) -> float:
     """Длительность волны в секундах."""
     return len(waveform) / sample_rate
+
+
+def speech_blocks(blocks: Iterator[tuple[np.ndarray, float]]) -> Iterator[tuple[np.ndarray, float]]:
+    """Move cuts to a quiet 80 ms interval near the edge without losing samples."""
+    tail = None
+    duration = 0.0
+    received = 0
+    for samples, duration in blocks:
+        received += len(samples)
+        if tail is not None:
+            samples = np.concatenate((tail, samples))
+            tail = None
+        frames = min(20, len(samples) // (1280 * 4))
+        if frames > 1 and duration > received / 16000 + 0.5:
+            edge = samples[-frames * 1280 :].reshape(frames, -1)
+            energy = (edge * edge).mean(axis=1)
+            quiet = int(np.argmin(energy))
+            if energy[quiet] < 0.0004 and energy[quiet] < energy.mean() * 0.5:
+                cut = (frames - quiet) * 1280 - 640
+                tail = samples[-cut:].copy()
+                samples = samples[:-cut]
+        yield samples, duration
+    if tail is not None:
+        yield tail, duration

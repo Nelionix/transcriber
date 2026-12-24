@@ -6,9 +6,14 @@ import dataclasses
 import logging
 import secrets
 import threading
+import time
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from typing import Literal
 
+import psutil
+
+from .audio import Media, size
 from .config import limit_text
 from .service import Control, Transcriber, Transcript
 
@@ -27,6 +32,43 @@ class Job:
     error: str | None
     result: Transcript | None
     created_at: datetime
+    started: float = dataclasses.field(default_factory=time.monotonic)
+    paused_at: float | None = None
+    paused_s: float = 0
+    blocks: int = 0
+    reused: int = 0
+    processed_s: float = 0
+
+    def eta(self) -> int | None:
+        if self.progress <= 0.02 or self.progress >= 1:
+            return None
+        elapsed = (self.paused_at or time.monotonic()) - self.started - self.paused_s
+        return round(elapsed * (1 - self.progress) / (self.progress - 0.02))
+
+
+class Usage:
+    """Sample server and child processes without sleeping inside request handlers."""
+
+    def __init__(self) -> None:
+        self.process = psutil.Process()
+        self.prev: dict[int, float] = {}
+        self.when = time.monotonic()
+
+    def sample(self) -> dict[str, int]:
+        now = time.monotonic()
+        current = {}
+        memory = 0
+        for proc in [self.process, *self.process.children(recursive=True)]:
+            try:
+                cpu = proc.cpu_times()
+                current[proc.pid] = cpu.user + cpu.system
+                memory += proc.memory_info().rss
+            except psutil.Error:
+                continue
+        delta = sum(max(0, t - self.prev.get(pid, t)) for pid, t in current.items())
+        usage = delta / max(0.001, now - self.when)
+        self.when, self.prev = now, current
+        return {"cpu": round(100 * usage), "ram_mib": round(memory / 1024**2)}
 
 
 class JobManager:
@@ -34,6 +76,7 @@ class JobManager:
 
     def __init__(self, transcriber: Transcriber, *, max_upload_bytes: int) -> None:
         self._transcriber = transcriber
+        self.usage = Usage()
         self._max_upload_bytes = max_upload_bytes
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
@@ -51,7 +94,7 @@ class JobManager:
 
     def submit(
         self,
-        audio: bytes,
+        audio: Media,
         *,
         filename: str,
         vad: str | None = None,
@@ -59,8 +102,10 @@ class JobManager:
         speakers: bool | None = None,
         num_speakers: int | None = None,
         save: bool = True,
+        resume: bool = False,
+        resources: ExitStack | None = None,
     ) -> Job:
-        if len(audio) > self._max_upload_bytes:
+        if size(audio) > self._max_upload_bytes:
             raise ValueError(f"Файл больше {limit_text(self._max_upload_bytes)}")
         with self._lock:
             if self._inflight is not None or self._stopping:
@@ -74,7 +119,19 @@ class JobManager:
                 target=self._process,
                 daemon=True,
                 name="transcriber-jobs",
-                args=(job, control, audio, filename, vad, timestamps, speakers, num_speakers, save),
+                args=(
+                    job,
+                    control,
+                    audio,
+                    filename,
+                    vad,
+                    timestamps,
+                    speakers,
+                    num_speakers,
+                    save,
+                    resume,
+                    resources,
+                ),
             )
             self._worker = worker
             try:
@@ -89,19 +146,26 @@ class JobManager:
         self,
         job: Job,
         control: Control,
-        audio: bytes,
+        audio: Media,
         filename: str,
         vad: str | None,
         timestamps: bool | None,
         speakers: bool | None,
         num_speakers: int | None,
         save: bool,
+        resume: bool,
+        resources: ExitStack | None,
     ) -> None:
         with self._lock:
             job.status = "running"
 
         def report(fraction: float) -> None:
             with self._lock:
+                job.blocks, job.reused, job.processed_s = (
+                    control.blocks,
+                    control.reused,
+                    control.processed_s,
+                )
                 job.progress = max(job.progress, min(1.0, fraction))
 
         result = None
@@ -117,6 +181,7 @@ class JobManager:
                 progress=report,
                 save=save,
                 control=control,
+                resume=resume,
             )
         except (ValueError, RuntimeError) as exc:
             error = str(exc)
@@ -127,6 +192,11 @@ class JobManager:
             error = "Внутренняя ошибка при транскрибации"
             logger.exception("Ошибка транскрибации")
         finally:
+            if resources:
+                try:
+                    resources.close()
+                except OSError:
+                    logger.warning("Не удалось удалить временный файл")
             with self._lock:
                 if control.event.is_set():
                     job.status = "cancelled"
@@ -141,6 +211,18 @@ class JobManager:
                 del self._finished[: -self._MAX_FINISHED]
                 self._inflight = self._control = None
                 self._idle.set()
+
+    def pause(self, job_id: str, paused: bool) -> bool:
+        with self._lock:
+            job = self._inflight
+            if not job or job.id != job_id or not self._control or not self._control.pause(paused):
+                return False
+            if paused and job.paused_at is None:
+                job.paused_at = time.monotonic()
+            elif not paused and job.paused_at is not None:
+                job.paused_s += time.monotonic() - job.paused_at
+                job.paused_at = None
+            return True
 
     def cancel(self, job_id: str) -> bool:
         with self._lock:
@@ -161,6 +243,8 @@ class JobManager:
         with self._lock:
             self._stopping = True
             worker = self._worker
+            if self._control and self._inflight and self._inflight.paused_at:
+                self._control.cancel()
         if worker:
             worker.join(timeout_s)
         with self._lock:

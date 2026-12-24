@@ -83,6 +83,8 @@
           </details>
           <div id="progress-block" hidden>
             <progress aria-label="Ход обработки" id="progress" max="1" value="0"></progress>
+            <p class="hint" id="usage" role="status"></p>
+            <button id="pause" disabled>Пауза</button>
             <button id="cancel" disabled>Отменить обработку</button>
           </div>
         </div>
@@ -102,6 +104,8 @@
               <select id="num-speakers"><option value="auto">Авто</option></select>
             </div>
             <label>Метки времени <input type="checkbox" role="switch" id="timestamps"></label>
+            <label>Восстановление после сбоя <input type="checkbox" role="switch" id="resume"></label>
+            <p class="hint" id="resume-note" hidden>Текст готовых блоков сохраняется на сервере до успешного завершения. Для продолжения выберите тот же файл с теми же настройками.</p>
             <label>Сохранить .md на сервере <input type="checkbox" role="switch" id="save" checked></label>
           </div>
           <button id="transcribe-btn" class="primary" disabled><svg aria-hidden="true"><use href="/static/icons.svg#wave"/></svg> Расшифровать</button>

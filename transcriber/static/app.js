@@ -114,7 +114,7 @@ function isBusy(name) {
 
 function updateControls(name) {
   const busy = isBusy(name);
-  for (const id of ["pick-btn", "record-btn", "speakers", "vad-select", "timestamps", "save",
+  for (const id of ["pick-btn", "record-btn", "speakers", "vad-select", "timestamps", "save", "resume",
     "model-select"]) elements[id].disabled = busy;
   elements.forget.disabled = busy || !recentJobs().length;
   document.querySelectorAll("nav button").forEach(button => { button.disabled = busy; });
@@ -127,6 +127,7 @@ function updateControls(name) {
   elements["pick-btn"].querySelector("span").textContent = state.file ? "Заменить файл" : "Выбрать файл";
   elements.sources.hidden = ["permission", "recording", "processing"].includes(name);
   document.querySelector(".art").hidden = !!state.file || name === "recording";
+  elements.pause.disabled = name !== "processing" || !state.jobId || state.cancelling;
   elements.cancel.disabled = name !== "processing" || !state.jobId || state.cancelling;
   updateSpeakersControls();
 }
@@ -571,6 +572,8 @@ function startTranscribe(queued = false) {
   elements["progress-block"].hidden = false;
   elements.result.hidden = true;
   elements.progress.value = 0;
+  elements.usage.textContent = "";
+  elements.pause.textContent = "Пауза";
   setStatus("Отправка файла…");
   setState("processing");
   if (batch.length) updateQueue("Отправка…");
@@ -579,6 +582,7 @@ function startTranscribe(queued = false) {
   form.append("file", state.file);
   form.append("model", health.model.id);
   form.append("precision", health.model.precision);
+  form.append("resume", String(elements.resume.checked));
   form.append("save", String(elements.save.checked));
   form.append("vad", elements["vad-select"].value);
   form.append("timestamps", elements.timestamps.checked ? "true" : "false");
@@ -630,7 +634,14 @@ function pollJob(jobId) {
     if (!job) return;
     state.retries = 0;
     elements.progress.value = job.progress;
-    updateQueue(formatProgress(job.progress));
+    updateQueue(job.paused ? "Пауза" : formatProgress(job.progress));
+    elements.pause.textContent = job.paused ? "Продолжить" : "Пауза";
+    elements.pause.dataset.paused = String(!!job.paused);
+    const metrics = ["CPU " + job.cpu + "%", "RAM " + job.ram_mib + " МиБ",
+      "Блоков готово — " + job.blocks];
+    if (job.reused) metrics.push("восстановлено — " + job.reused);
+    if (job.eta_s != null && !job.paused) metrics.push("осталось ≈ " + formatSeconds(job.eta_s));
+    elements.usage.textContent = metrics.join(" · ");
     if (job.status === "cancelled") {
       rememberActive(null);
       setState(state.file ? "ready" : "idle");
@@ -649,7 +660,8 @@ function pollJob(jobId) {
       showError(job.error || "Не удалось расшифровать запись. Попробуйте другой формат файла или повторите.");
       return;
     }
-    if (job.status === "running" && job.progress > 0.02) {
+    if (job.paused) setStatus("Пауза после текущего фрагмента");
+    else if (job.status === "running") {
       setStatus(`Обработка записи… ${formatProgress(job.progress)}`);
     }
     state.pollTimer = setTimeout(() => pollJob(jobId), 500);
@@ -753,6 +765,20 @@ elements.forget.addEventListener("click", () => {
   renderHistory();
   setStatus("Список вкладки очищен. Файлы на сервере сохранены.");
 });
+
+elements.resume.onchange = () => { elements["resume-note"].hidden = !elements.resume.checked; };
+elements.pause.onclick = async () => {
+  const id = state.jobId;
+  if (!id || state.status !== "processing") return;
+  const pause = elements.pause.dataset.paused !== "true";
+  elements.pause.disabled = true;
+  try {
+    const response = await fetch("/api/transcriptions/" + id + "/pause?paused=" + pause, {method:"POST"});
+    if (!response.ok) throw new Error();
+    if (id === state.jobId) elements.pause.dataset.paused = String(pause);
+  } catch { setStatus("Не удалось изменить состояние задания."); }
+  finally { if (state.status === "processing" && id === state.jobId) elements.pause.disabled = false; }
+};
 
 elements.cancel.addEventListener("click", async () => {
   const id = state.jobId;

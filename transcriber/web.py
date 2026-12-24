@@ -12,7 +12,7 @@ import threading
 import typing
 import webbrowser
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import asdict, replace
 from urllib.parse import quote, urlsplit
 
@@ -22,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__, catalog, markdown
+from . import __version__, audio, catalog, markdown
 from .config import Settings
 from .documents import FORMATS, Document, Replacement
 from .engine import Engine
@@ -366,6 +366,8 @@ def create_app(
     async def benchmark(request: fastapi.Request) -> fastapi.Response:
         from .benchmark import Trial, run
 
+        resources = ExitStack()
+
         if not gate.acquire(blocking=False):
             raise fastapi.HTTPException(409, "Сервер занят")
         try:
@@ -373,7 +375,9 @@ def create_app(
                 raise fastapi.HTTPException(409, "Дождитесь завершения расшифровки")
             try:
                 async with asyncio.timeout(300):
-                    fields, _, source = await read_upload(request, settings.max_upload_bytes)
+                    fields, _, source = await read_upload(
+                        request, settings.max_upload_bytes, resources
+                    )
                 trial = Trial.model_validate_json(fields.get("trial", ""))
             except TooLarge as exc:
                 raise fastapi.HTTPException(413, str(exc)) from exc
@@ -385,6 +389,7 @@ def create_app(
                 raise fastapi.HTTPException(400, str(exc)) from exc
         finally:
             gate.release()
+            resources.close()
 
     @app.post("/api/replace")
     async def replace_terms(request: fastapi.Request) -> fastapi.Response:
@@ -420,17 +425,22 @@ def create_app(
                 return JSONResponse(
                     {"error": "Предыдущая транскрибация еще не завершена"}, status_code=409
                 )
-            async with asyncio.timeout(300):
-                return await read_and_submit(request)
+            with ExitStack() as resources:
+                async with asyncio.timeout(1800):
+                    return await read_and_submit(request, resources)
         except TimeoutError:
             return JSONResponse({"error": "Истекло время загрузки"}, status_code=408)
+        except OSError:
+            return JSONResponse(
+                {"error": "Проверьте свободное место во временной папке"}, status_code=507
+            )
         finally:
             gate.release()
 
-    async def read_and_submit(request: fastapi.Request) -> fastapi.Response:
+    async def read_and_submit(request: fastapi.Request, resources: ExitStack) -> fastapi.Response:
         try:
             fields, upload_filename, audio_bytes = await read_upload(
-                request, settings.max_upload_bytes
+                request, settings.max_upload_bytes, resources
             )
         except TooLarge as exc:
             return JSONResponse({"error": str(exc)}, status_code=413)
@@ -443,7 +453,7 @@ def create_app(
             return JSONResponse({"error": "Модель изменилась. Проверьте выбор."}, status_code=409)
         if not upload_filename:
             return JSONResponse({"error": "Файл не передан"}, status_code=400)
-        if not audio_bytes:
+        if not audio.size(audio_bytes):
             return JSONResponse({"error": "Файл пуст"}, status_code=400)
 
         vad = fields.get("vad")
@@ -492,10 +502,16 @@ def create_app(
         save = _TIMESTAMP_VALUES.get(fields.get("save", "true").lower())
         if save is None:
             return JSONResponse({"error": "Неверный режим сохранения"}, status_code=400)
+        resume = _TIMESTAMP_VALUES.get(fields.get("resume", "false").lower())
+        if resume is None:
+            return JSONResponse({"error": "Неверный режим восстановления"}, status_code=400)
+        owned = resources.pop_all()
         try:
             job = manager.submit(
                 audio_bytes,
                 filename=upload_filename,
+                resources=owned,
+                resume=resume,
                 save=save,
                 vad=vad,
                 timestamps=timestamps,
@@ -503,10 +519,15 @@ def create_app(
                 num_speakers=requested_speakers,
             )
         except BusyError as exc:
+            owned.close()
             logger.warning("Задание отклонено: предыдущая транскрибация не завершена")
             return JSONResponse({"error": str(exc)}, status_code=409)
         except ValueError as exc:
+            owned.close()
             return JSONResponse({"error": str(exc)}, status_code=400)
+        except BaseException:
+            owned.close()
+            raise
         logger.info("Задание принято")
         return JSONResponse({"id": job.id}, status_code=202)
 
@@ -516,7 +537,16 @@ def create_app(
         job = manager.get(job_id)
         if job is None:
             return JSONResponse({"error": "Запись не найдена"}, status_code=404)
-        return JSONResponse(_job_payload(job))
+        payload = _job_payload(job)
+        if job.status in ("running", "queued"):
+            payload.update(manager.usage.sample())
+        return JSONResponse(payload)
+
+    @app.post("/api/transcriptions/{job_id}/pause")
+    async def pause(job_id: str, paused: bool = True) -> fastapi.Response:
+        if not manager.pause(job_id, paused):
+            raise fastapi.HTTPException(409, "Задание уже завершено")
+        return JSONResponse({"paused": paused})
 
     @app.post("/api/transcriptions/{job_id}/cancel")
     def cancel_job(job_id: str) -> fastapi.Response:
@@ -588,6 +618,11 @@ def _job_payload(job: Job) -> dict[str, object]:
         "id": job.id,
         "status": job.status,
         "progress": job.progress,
+        "paused": job.paused_at is not None,
+        "blocks": job.blocks,
+        "reused": job.reused,
+        "processed_s": job.processed_s,
+        "eta_s": job.eta() if job.status == "running" else None,
         "error": job.error,
         "created_at": job.created_at.isoformat(),
         "result": result,

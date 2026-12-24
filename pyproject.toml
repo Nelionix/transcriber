@@ -1,6 +1,6 @@
 [project]
 name = "transcriber"
-version = "1.9.0"
+version = "1.10.0"
 description = "Локальная транскрибация русской речи в Markdown при помощи GigaAM v3 и v4 ONNX"
 requires-python = ">=3.11"
 license = "AGPL-3.0-only"
@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "onnx-asr[cpu,hub]>=0.13,<0.14",
     "numpy",
+    "psutil>=6,<8",
     "sherpa-onnx>=2.0,<3",
     "fastapi>=0.115",
     "pydantic>=2.7,<3",

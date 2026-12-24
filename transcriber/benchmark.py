@@ -96,45 +96,62 @@ def _peak_mib() -> float:
     )
 
 
-def _measure(settings: Settings, source: bytes, trial: Trial) -> dict[str, Any]:
+def _measure(settings: Settings, source: audio.Media, trial: Trial) -> dict[str, Any]:
     os.environ["HF_HUB_OFFLINE"] = "1"
-    pcm = audio.decode_channels(source, limit=settings.max_pcm_bytes)
     rate = settings.sample_rate
-    offset = int(trial.start * rate)
-    pcm = pcm[offset : int(trial.end * rate) if trial.end is not None else None]
-    if len(pcm) == 0 or (trial.channel and trial.channel > pcm.shape[1]):
-        raise ValueError("Пустой фрагмент или неверный канал")
-    wave = pcm[:, trial.channel - 1].copy() if trial.channel else pcm.mean(axis=1)
-    del pcm
     engine = Engine(settings)
     engine.warm_up()
-    started = time.perf_counter()
-    segments = list(engine.iter_segments(wave, sample_rate=rate))
-    seconds = time.perf_counter() - started
-    peak = _peak_mib()
     units = []
-    for seg in segments:
-        for unit in seg.words or (seg,):
-            units.append(
-                {
-                    "start": unit.start + offset / rate,
-                    "end": unit.end + offset / rate,
-                    "text": unit.text,
-                }
-            )
-    text = " ".join(seg.text for seg in segments)
+    texts = []
+    cursor = 0
+    processed = 0
+    seconds = 0.0
+    start = int(trial.start * rate)
+    end = int(trial.end * rate) if trial.end is not None else None
+    for pcm, _ in audio.stream(
+        source, seconds=settings.chunk_seconds, limit=settings.max_pcm_bytes
+    ):
+        offset = max(cursor, start)
+        right = cursor + len(pcm)
+        pcm = pcm[offset - cursor : None if end is None else max(0, end - cursor)]
+        cursor = right
+        if not len(pcm):
+            continue
+        if trial.channel and trial.channel > pcm.shape[1]:
+            raise ValueError("Неверный канал")
+        wave = pcm[:, trial.channel - 1].copy() if trial.channel else pcm.mean(axis=1)
+        processed += len(wave)
+        started = time.perf_counter()
+        segments = list(engine.iter_segments(wave, sample_rate=rate))
+        seconds += time.perf_counter() - started
+        for seg in segments:
+            texts.append(seg.text)
+            for unit in seg.words or (seg,):
+                units.append(
+                    {
+                        "start": unit.start + offset / rate,
+                        "end": unit.end + offset / rate,
+                        "text": unit.text,
+                    }
+                )
+        if end is not None and cursor >= end:
+            break
+    if not processed:
+        raise ValueError("Пустой фрагмент")
+    peak = _peak_mib()
+    text = " ".join(texts)
     return {
         "variant": settings.model + ":" + settings.precision,
         "seconds": seconds,
-        "speed": len(wave) / rate / max(seconds, 1e-6),
+        "speed": processed / rate / max(seconds, 1e-6),
         "memory": peak,
         "wer": wer(trial.reference, text),
         "units": units,
     }
 
 
-def run(settings: Settings, source: bytes, trial: Trial) -> dict[str, Any]:
-    if len(source) > settings.max_upload_bytes:
+def run(settings: Settings, source: audio.Media, trial: Trial) -> dict[str, Any]:
+    if audio.size(source) > settings.max_upload_bytes:
         raise ValueError("Файл слишком большой")
     targets = []
     for name in dict.fromkeys(trial.variants):

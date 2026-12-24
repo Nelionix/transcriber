@@ -107,6 +107,9 @@ def build_parser() -> argparse.ArgumentParser:
     files.add_argument(
         "--redact", action="store_true", help="Скрыть распространённые персональные данные"
     )
+    files.add_argument(
+        "--resume", action="store_true", help="Сохранять и повторно использовать готовые блоки"
+    )
     files.add_argument("--format", choices=FORMATS, default="md", help="Формат результата")
     files.add_argument("--timestamps", action="store_true", help="Добавить метки времени к абзацам")
     speakers_group = files.add_mutually_exclusive_group()
@@ -178,6 +181,9 @@ def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Число потоков ONNX Runtime (по умолчанию до 4)",
     )
+    parser.add_argument(
+        "--chunk-seconds", type=_positive_int, default=120, help="Размер блока от 5 до 600 секунд"
+    )
     parser.add_argument("--max-upload-mib", type=_positive_int, help="Лимит файла в МиБ")
     parser.add_argument(
         "--max-pcm-mib", type=_positive_int, help="Лимит декодированного звука в МиБ"
@@ -220,6 +226,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv_list = ["files", *argv_list]
     parser = build_parser()
     args = parser.parse_args(argv_list)
+    if not 5 <= getattr(args, "chunk_seconds", 120) <= 600:
+        parser.error("--chunk-seconds должен быть от 5 до 600")
+    if getattr(args, "resume", False) and getattr(args, "redact", False):
+        parser.error("Для обезличивания отключите --resume, чтобы не сохранять исходный текст")
     if args.command == "ai":
         return _cmd_ai(args)
     if args.command == "benchmark":
@@ -235,8 +245,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 end=args.end,
             )
             settings = Settings()
-            with args.input.open("rb") as f:
-                result = run(settings, f.read(settings.max_upload_bytes + 1), trial)
+            if not args.input.is_file():
+                raise ValueError("Файл не найден")
+            result = run(settings, args.input.resolve(), trial)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return _EXIT_OK
         except (OSError, ValueError) as exc:
@@ -305,6 +316,7 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         else bool(_speakers_setting(args)),
         num_speakers=_num_speakers_setting(args),
         threads=args.threads or defaults.threads,
+        chunk_seconds=getattr(args, "chunk_seconds", 120),
         max_upload_bytes=(
             args.max_upload_mib * 1024**2 if args.max_upload_mib else defaults.max_upload_bytes
         ),
@@ -440,12 +452,17 @@ def _cmd_files(args: argparse.Namespace) -> int:
                         raise ValueError("Ожидался обычный файл")
                     if info.st_size > settings.max_upload_bytes:
                         raise ValueError("Файл больше допустимого размера")
-                    audio_bytes = source.read(info.st_size + 1)
-                    if len(audio_bytes) != info.st_size:
+                    audio_bytes = (
+                        source.read(info.st_size + 1)
+                        if info.st_size <= 16 * 1024**2
+                        else path.resolve()
+                    )
+                    if isinstance(audio_bytes, bytes) and len(audio_bytes) != info.st_size:
                         raise ValueError("Размер записи изменился во время чтения")
                 transcript = transcriber.transcribe(
                     audio_bytes,
                     filename=path.name,
+                    resume=args.resume,
                     save=target is None and original,
                     speakers=_speakers_setting(args),
                     num_speakers=_num_speakers_setting(args),

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import dataclasses
+import hashlib
 import logging
 import pathlib
 import re
@@ -19,6 +21,7 @@ from .config import Settings, limit_text
 from .diarize_process import DiarizeProcessWorker
 from .engine import Engine
 from .paragraphs import Paragraph, Segment, group_paragraphs
+from .recovery import Block, Journal
 from .storage import save_document
 
 logger = logging.getLogger("transcriber")
@@ -47,11 +50,11 @@ class Transcript:
     peaks: tuple[float, ...] = ()
 
 
-def _peaks(samples: np.ndarray) -> tuple[float, ...]:
+def _peaks(samples: np.ndarray, columns: int = 1024) -> tuple[float, ...]:
     """По одному пику на столбец, без копирования всей записи."""
     if not len(samples):
         return ()
-    indexes = np.arange(0, len(samples), (len(samples) + 1023) // 1024)
+    indexes = np.arange(0, len(samples), (len(samples) + columns - 1) // columns)
     high = np.maximum.reduceat(samples, indexes, axis=0)
     low = np.minimum.reduceat(samples, indexes, axis=0)
     values = np.maximum(high, -low).reshape(len(indexes), -1).max(axis=1)
@@ -69,22 +72,42 @@ class Control:
         self.event = threading.Event()
         self._lock = threading.Lock()
         self._committing = False
+        self._runnable = threading.Event()
+        self._runnable.set()
+        self.blocks = 0
+        self.reused = 0
+        self.processed_s = 0.0
+
+    def pause(self, paused: bool) -> bool:
+        with self._lock:
+            if self._committing or self.event.is_set():
+                return False
+            if paused:
+                self._runnable.clear()
+            else:
+                self._runnable.set()
+            return True
 
     def cancel(self) -> bool:
         with self._lock:
             if self._committing:
                 return False
             self.event.set()
+            self._runnable.set()
             return True
 
     def check(self) -> None:
+        self._runnable.wait()
         if self.event.is_set():
             raise Cancelled("Обработка отменена")
 
     def begin_commit(self) -> None:
-        with self._lock:
+        while True:
             self.check()
-            self._committing = True
+            with self._lock:
+                if self._runnable.is_set() and not self.event.is_set():
+                    self._committing = True
+                    return
 
 
 def _unique_path(directory: pathlib.Path, stem: str, text: str) -> pathlib.Path:
@@ -232,59 +255,17 @@ class Transcriber:
             note = f"Запрошено говорящих: {requested}. Найдено: {dia.num_speakers}."
         return assigned, dia.num_speakers, note
 
-    def transcribe(
+    def _process_block(
         self,
-        audio_bytes: bytes,
-        *,
-        filename: str,
-        vad: str | None = None,
-        timestamps: bool | None = None,
-        speakers: bool | None = None,
-        num_speakers: int | None = None,
-        save: bool = True,
-        progress: Callable[[float], None] | None = None,
-        control: Control | None = None,
-    ) -> Transcript:
-        """Process a recording. The caller owns persistence if save=False."""
-        started = time.perf_counter()
-        settings = self._settings
-        control = control or Control()
-        control.check()
-        if len(audio_bytes) > settings.max_upload_bytes:
-            raise ValueError(f"Файл больше {limit_text(settings.max_upload_bytes)}")
-        vad_id = settings.vad if vad is None else vad
-        if vad_id not in settings.vad_options:
-            raise ValueError(f"Неизвестный детектор речи: {vad_id}")
-        use_times = settings.timestamps if timestamps is None else timestamps
-        use_speakers = settings.speakers if speakers is None else speakers
-        requested = settings.num_speakers if num_speakers is None else num_speakers
-        if requested is not None and (
-            isinstance(requested, bool)
-            or not isinstance(requested, int)
-            or not 1 <= requested <= settings.max_speakers
-        ):
-            raise ValueError(f"Число говорящих должно быть от 1 до {settings.max_speakers}")
-
-        def report(fraction: float) -> None:
-            if progress:
-                try:
-                    progress(fraction)
-                except Exception:
-                    logger.warning("Ошибка в обработчике прогресса", exc_info=True)
-
-        samples = audio.decode_channels(
-            audio_bytes, limit=settings.max_pcm_bytes, cancel=control.event
-        )
-        duration = audio.duration_s(samples, settings.sample_rate)
-        peaks = _peaks(samples)
-        report(0.02)
-        control.check()
-        channel_mode = (
-            use_speakers
-            and requested in (None, 2)
-            and settings.channel_split
-            and audio.is_channel_split(samples, settings.sample_rate)
-        )
+        samples: np.ndarray,
+        vad_id: str,
+        duration: float,
+        report: Callable[[float], None],
+        control: Control,
+        channel_mode: bool,
+        use_speakers: bool,
+        requested: int | None,
+    ) -> Block:
         note = None
         count: int | None = None
         if channel_mode:
@@ -313,6 +294,169 @@ class Transcriber:
                 segments = self._recognize(wave, vad_id, duration, report, control)
                 count = 1 if use_speakers else None
         control.check()
+        return Block(segments=segments, count=count, note=note)
+
+    def transcribe(
+        self,
+        audio_bytes: audio.Media,
+        *,
+        resume: bool = False,
+        filename: str,
+        vad: str | None = None,
+        timestamps: bool | None = None,
+        speakers: bool | None = None,
+        num_speakers: int | None = None,
+        save: bool = True,
+        progress: Callable[[float], None] | None = None,
+        control: Control | None = None,
+    ) -> Transcript:
+        """Process a recording. The caller owns persistence if save=False."""
+        started = time.perf_counter()
+        settings = self._settings
+        control = control or Control()
+        control.check()
+        if audio.size(audio_bytes) > settings.max_upload_bytes:
+            raise ValueError(f"Файл больше {limit_text(settings.max_upload_bytes)}")
+        vad_id = settings.vad if vad is None else vad
+        if vad_id not in settings.vad_options:
+            raise ValueError(f"Неизвестный детектор речи: {vad_id}")
+        use_times = settings.timestamps if timestamps is None else timestamps
+        use_speakers = settings.speakers if speakers is None else speakers
+        requested = settings.num_speakers if num_speakers is None else num_speakers
+        if requested is not None and (
+            isinstance(requested, bool)
+            or not isinstance(requested, int)
+            or not 1 <= requested <= settings.max_speakers
+        ):
+            raise ValueError(f"Число говорящих должно быть от 1 до {settings.max_speakers}")
+
+        def report(fraction: float) -> None:
+            if progress:
+                try:
+                    progress(fraction)
+                except Exception:
+                    logger.warning("Ошибка в обработчике прогресса", exc_info=True)
+
+        journal = (
+            Journal(
+                settings.data_dir,
+                audio_bytes,
+                (
+                    "1.10",
+                    settings.model,
+                    settings.precision,
+                    vad_id,
+                    use_speakers,
+                    requested,
+                    settings.channel_split,
+                    settings.chunk_seconds,
+                    settings.max_pcm_bytes,
+                ),
+            )
+            if resume
+            else None
+        )
+        total = 0
+        channel_mode = False
+        count = None
+        notes: list[str] = []
+        segments: list[Segment] = []
+        rate = settings.sample_rate
+        last_progress = 0.02
+        report(last_progress)
+        peak_parts = []
+        reader = audio.stream(
+            audio_bytes,
+            seconds=settings.chunk_seconds,
+            limit=settings.max_pcm_bytes,
+            cancel=control.event,
+        )
+        with contextlib.closing(reader):
+            for samples, estimate in audio.speech_blocks(reader):
+                control.check()
+                offset = total / rate
+                span = len(samples) / rate
+                if total == 0:
+                    channel_mode = bool(
+                        use_speakers
+                        and requested in (None, 2)
+                        and settings.channel_split
+                        and audio.is_channel_split(samples, rate)
+                    )
+
+                def update(
+                    part: float,
+                    start: float = offset,
+                    length: float = span,
+                    expected: float = estimate,
+                ) -> None:
+                    nonlocal last_progress
+                    if expected > 0:
+                        last_progress = max(
+                            last_progress,
+                            min(0.98, 0.02 + 0.96 * (start + part * length) / expected),
+                        )
+                        report(last_progress)
+
+                block = None
+                checksum = ""
+                if journal:
+                    checksum = hashlib.sha256(samples.data).hexdigest()
+                    block = journal.read(total, checksum)
+                if block is None:
+                    block = self._process_block(
+                        samples,
+                        vad_id,
+                        span,
+                        update,
+                        control,
+                        channel_mode,
+                        use_speakers,
+                        requested,
+                    )
+                    if journal:
+                        journal.write(total, checksum, block)
+                else:
+                    control.reused += 1
+                if block.count:
+                    count = max(count or 0, block.count)
+                if block.note and block.note not in notes:
+                    notes.append(block.note)
+                for seg in block.segments:
+                    if not offset:
+                        segments.append(seg)
+                        continue
+                    words = tuple(
+                        dataclasses.replace(word, start=offset + word.start, end=offset + word.end)
+                        for word in seg.words
+                    )
+                    segments.append(
+                        dataclasses.replace(
+                            seg, start=offset + seg.start, end=offset + seg.end, words=words
+                        )
+                    )
+                columns = min(1024, max(1, round(span * 4096 / estimate))) if estimate > 0 else 32
+                values = _peaks(samples, columns)
+                peak_parts.append((offset, span, values))
+                total += len(samples)
+                control.blocks += 1
+                control.processed_s = total / rate
+                update(1.0)
+                control.check()
+        duration = total / rate
+        if control.blocks > 1:
+            if use_speakers and not channel_mode and requested != 1:
+                notes.append("Номера говорящих могут меняться между блоками длинной записи.")
+            merged = np.zeros(1024)
+            for offset, span, values in peak_parts:
+                indices = (
+                    (offset + np.arange(len(values)) * span / len(values)) * 1024 / duration
+                ).astype(int)
+                np.maximum.at(merged, np.minimum(indices, 1023), values)
+            peaks = tuple(merged.tolist())
+        else:
+            peaks = peak_parts[0][2]
+        note = " ".join(notes) or None
         shares = diarize.speaker_shares(segments, count) if count else {}
         labels = bool(count and count > 1)
         paragraphs = group_paragraphs(
@@ -344,6 +488,11 @@ class Transcriber:
         )
         control.begin_commit()
         out_path = _unique_path(settings.data_dir, title, document) if save else None
+        if journal:
+            try:
+                journal.clear()
+            except OSError:
+                logger.warning("Не удалось удалить контрольные точки")
         report(1.0)
         return Transcript(
             title=title,
