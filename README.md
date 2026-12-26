@@ -4,7 +4,7 @@
 
 **Локальная расшифровка русской речи с GigaAM v3 и v4**
 
-[![Релиз](https://img.shields.io/badge/Релиз-v1.16.0-6042d9?style=flat-square)](https://github.com/Nelionix/transcriber/releases/tag/v1.16.0)
+[![Релиз](https://img.shields.io/badge/Релиз-v1.17.0-6042d9?style=flat-square)](https://github.com/Nelionix/transcriber/releases/tag/v1.17.0)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![ONNX Runtime на CPU](https://img.shields.io/badge/ONNX_Runtime-CPU-334155?style=flat-square)
 [![Лицензия](https://img.shields.io/badge/License-AGPL--3.0--only-6042d9?style=flat-square)](LICENSE)
@@ -21,6 +21,7 @@
 
 | Что появилось | Как воспользоваться |
 | --- | --- |
+| [1.17.0](https://github.com/Nelionix/transcriber/releases/tag/v1.17.0) | Выбор устройства, контроль памяти и выгрузка при простое |
 | [1.16.0](https://github.com/Nelionix/transcriber/releases/tag/v1.16.0) | Сопоставление голосов между блоками, отдельные каналы и диаграмма разговора |
 | [1.15.0](https://github.com/Nelionix/transcriber/releases/tag/v1.15.0) | Живая расшифровка с микрофона или вкладки и восстановление аудио |
 | [1.14.0](https://github.com/Nelionix/transcriber/releases/tag/v1.14.0) | Защита библиотеки паролем, перенос зашифрованных архивов и защита контрольных точек |
@@ -266,6 +267,14 @@ uv run --locked transcriber models use gigaam-v4-e2e-rnnt --precision int8
 CLI и WebUI из одной рабочей папки используют `models/last-model.json`. Выбор сохраняется после успешного запуска модели в WebUI, команды `models use` или распознавания через `files`. При явном `--model` без `--precision` используется FP32. Чтобы сменить модель на работающем сервере, откройте каталог в браузере или перезапустите сервер после выбора через CLI.
 
 Исходные модели выпускает [команда GigaAM](https://github.com/salute-developers/GigaAM). Transcriber использует ONNX-сборки автора [onnx-asr](https://github.com/istupakov/onnx-asr) из репозиториев [istupakov/gigaam-v3-onnx](https://huggingface.co/istupakov/gigaam-v3-onnx/tree/7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2) и [istupakov/gigaam-v4-onnx](https://huggingface.co/istupakov/gigaam-v4-onnx/tree/ca06ac6f19de8e321a12e6a7804fc0975a04d293). Ревизии, размеры и SHA-256 закреплены в [weights.json](transcriber/weights.json). При подготовке модели приложение проверяет файлы и повторно скачивает повреждённые или недостающие. Детектор речи и разделение говорящих используют отдельные веса.
+
+## Вычисления и память
+
+`serve`, `files` и `benchmark` принимают `--threads`, `--device cpu|auto|cuda|directml` и `--memory-mib`. Стандартная установка использует CPU и до четырёх потоков с учётом доступных ядер. `auto` проверяет CUDA, DirectML и CPU на секунде тишины. Явный выбор ускорителя прерывает загрузку, если провайдер не активировался. Отдельные операции могут остаться на CPU.
+
+**Экспериментально.** Для NVIDIA нужны совместимые CUDA и cuDNN, для DirectML — Windows. Создайте отдельное окружение, выполните `uv sync --locked`, затем `uv pip uninstall onnxruntime` и `uv pip install onnxruntime-gpu` либо `uv pip install onnxruntime-directml`. Запускайте `uv run --no-sync transcriber serve --device auto`. Обычная синхронизация может вернуть CPU-сборку. Проверяйте скорость на своих данных через `benchmark`, особенно с INT8.
+
+`--memory-mib 3000` останавливает распознавание при превышении 3000 МиБ RSS основного процесса перед фрагментом. Во время вычислений возможен пик выше порога, VRAM и дочерние процессы учитываются отдельно от него. `serve --idle-minutes 10` освобождает сессии моделей после простоя. Следующее задание загрузит их заново.
 
 ## Сравнение моделей
 

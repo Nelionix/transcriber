@@ -7,6 +7,7 @@ import math
 import re
 import shutil
 import threading
+import time
 from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import replace
@@ -77,6 +78,9 @@ class Engine:
     def __init__(self, settings: Settings, *, progress: catalog.Progress | None = None) -> None:
         self.progress = progress
         self._settings = settings
+        self.used = time.monotonic()
+        self.standby = False
+        self.device = "cpu"
         self._asr: dict[tuple[str, str], Any] = {}
         self._vads: dict[str, Any] = {}
         self._loading = False
@@ -107,6 +111,16 @@ class Engine:
         """Сообщение о неудачной загрузке разделения говорящих или None."""
         return self._diarization_error
 
+    def unload(self) -> None:
+        """Only called under the server admission lock while no job is running."""
+        with self._lock:
+            self._asr.clear()
+            self._vads.clear()
+            self._diarizer = None
+            diarize.clear_cache()
+            self._loaded_event.clear()
+            self.standby = True
+
     def warm_up(self) -> None:
         """Загрузить модели по умолчанию (идемпотентно, потокобезопасно)."""
         if self._loaded_event.is_set():
@@ -125,6 +139,8 @@ class Engine:
                 raise EngineError(msg) from exc
             self._load_diarization()
             self._ready = True
+            self.used = time.monotonic()
+            self.standby = False
             self._loading = False
             self._loaded_event.set()
             logger.info("Модели загружены и готовы к работе")
@@ -171,9 +187,32 @@ class Engine:
         logger.info(
             "Загрузка модели распознавания: %s (%s)", self._settings.model, self._settings.precision
         )
-        asr = self._get_asr(self._settings.model, self._settings.precision)
-        # Проверяем вычисления на текущем CPU до смены рабочей модели.
-        asr.recognize(np.zeros(self._settings.sample_rate, dtype=np.float32))
+        import onnxruntime as rt
+
+        devices = {
+            "cuda": "CUDAExecutionProvider",
+            "directml": "DmlExecutionProvider",
+            "cpu": "CPUExecutionProvider",
+        }
+        choices = list(devices) if self._settings.device == "auto" else [self._settings.device]
+        for device in choices:
+            try:
+                if devices[device] not in rt.get_available_providers():
+                    raise EngineError(f"В ONNX Runtime отсутствует {devices[device]}")
+                self.device = device
+                asr = self._get_asr(self._settings.model, self._settings.precision)
+                asr.recognize(np.zeros(self._settings.sample_rate, dtype=np.float32))
+                if device != "cpu":
+                    session = getattr(asr.asr, "_encoder", None) or getattr(asr.asr, "_model", None)
+                    if session is None or session.get_providers()[0] != devices[device]:
+                        raise EngineError(f"Не удалось активировать {device}")
+                logger.info("Устройство ASR %s, потоков %s", device, self._settings.threads)
+                break
+            except Exception:
+                self._asr.clear()
+                if device == choices[-1]:
+                    raise
+                logger.info("Устройство %s недоступно, пробую следующее", device)
         self._get_vad(self._settings.vad)
 
     def _get_asr(self, model: str, precision: str) -> Any:
@@ -185,12 +224,19 @@ class Engine:
         path = catalog.ensure_weights(
             replace(self._settings, model=model, precision=precision), self.progress
         )
-        sess = _session_options(self._settings.threads)
+        sess = _session_options(self._settings.threads or 1)
+        providers = ["CPUExecutionProvider"]
+        if self.device == "directml":
+            sess.enable_mem_pattern = False
+            providers.insert(0, "DmlExecutionProvider")
+        elif self.device == "cuda":
+            providers.insert(0, "CUDAExecutionProvider")
         try:
             loaded = onnx_asr.load_model(
                 model,
                 path=str(path),
                 quantization=None if precision == "fp32" else precision,
+                providers=providers,
                 sess_options=sess,
             )
         except Exception as exc:
@@ -211,7 +257,11 @@ class Engine:
         path = self._settings.models_dir / subdir
         try:
             loaded = onnx_asr.load_vad(
-                vad, path=str(path), revision=_REVISIONS.get(vad), sess_options=_session_options(1)
+                vad,
+                providers=["CPUExecutionProvider"],
+                path=str(path),
+                revision=_REVISIONS.get(vad),
+                sess_options=_session_options(1),
             )
         except Exception as exc:
             msg = f"Не удалось загрузить детектор речи {vad}: {exc}"
@@ -225,6 +275,12 @@ class Engine:
         """Распознать волну и вернуть итератор сегментов (ленивый)."""
         if not self._loaded_event.is_set():
             self.warm_up()
+        self.used = time.monotonic()
+        if self._settings.memory_mib:
+            import psutil
+
+            if psutil.Process().memory_info().rss > self._settings.memory_mib * 1024**2:
+                raise EngineError("Достигнут порог памяти --memory-mib")
         vad_id = vad if vad is not None else self._settings.vad
         model = self._get_asr(self._settings.model, self._settings.precision)
         vad_instance = self._get_vad(vad_id)

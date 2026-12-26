@@ -389,3 +389,8 @@ class Voices:
             else seg
             for seg in segments
         ]
+
+
+def clear_cache() -> None:
+    with _CACHE_LOCK:
+        _DIARIZER_CACHE.clear()

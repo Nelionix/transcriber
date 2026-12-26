@@ -146,6 +146,8 @@ def _measure(settings: Settings, source: audio.Media, trial: Trial) -> dict[str,
     return {
         "variant": settings.model + ":" + settings.precision,
         "seconds": seconds,
+        "device": engine.device,
+        "threads": settings.threads,
         "speed": processed / rate / max(seconds, 1e-6),
         "memory": peak,
         "wer": wer(trial.reference, text),

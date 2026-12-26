@@ -36,6 +36,9 @@ class Settings:
     private: bool = False
     offline: bool = False
     retention: int = 0
+    device: str = "cpu"
+    memory_mib: int = 0
+    idle_minutes: int = 0
     host: str = "127.0.0.1"
     port: int = 7641
     timestamps: bool = False

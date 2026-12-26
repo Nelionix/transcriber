@@ -452,7 +452,7 @@ function applyHealth(data) {
   const status = elements["model-status"];
   status.parentElement.classList.toggle("ready", state.modelReady);
   const label = data.loading ? "Подготовка…" : !data.ready ? "Нет модели"
-    : data.busy ? "Сервер занят" : "Модель готова";
+    : data.busy ? "Сервер занят" : data.standby ? "Выгружена до запуска" : "Готова · "+(data.device || "cpu").toUpperCase();
   if (status.textContent !== label) status.textContent = label;
   elements["model-name"].textContent = model.label.split(" (")[0];
   elements.precision.textContent = model.precision.toUpperCase();

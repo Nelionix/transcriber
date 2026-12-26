@@ -85,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     serve = subparsers.add_parser("serve", help="Запустить веб-интерфейс")
     _add_common_model_args(serve)
+    serve.add_argument("--idle-minutes", type=_positive_int, help="Выгружать модели после простоя")
     serve.add_argument(
         "--retention-minutes", type=_positive_int, help="Срок хранения результатов в памяти"
     )
@@ -165,6 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
     instruction.add_argument("--template", type=pathlib.Path, help="Шаблон инструкции в UTF-8")
     ai.add_argument("-o", "--output", type=pathlib.Path, help="Сохранить ответ в новый файл")
     bench = subparsers.add_parser("benchmark", help="Сравнить установленные модели")
+    _resources(bench)
     bench.add_argument("input", type=pathlib.Path)
     bench.add_argument("--model", action="append", required=True, metavar="ID:PRECISION")
     bench.add_argument("--reference", type=pathlib.Path, help="Эталонный текст в UTF-8")
@@ -198,14 +200,30 @@ def _add_precision(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--encrypt-resume", action="store_true", help="Шифровать контрольные точки")
+def _resources(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--device",
+        choices=("cpu", "cuda", "directml", "auto"),
+        default="cpu",
+        help="Устройство ASR",
+    )
+    parser.add_argument(
+        "--memory-mib",
+        type=_positive_int,
+        default=0,
+        help="Порог RSS процесса перед распознаванием фрагмента",
+    )
     parser.add_argument(
         "--threads",
         type=_positive_int,
         default=None,
         help="Число потоков ONNX Runtime (по умолчанию до 4)",
     )
+
+
+def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
+    _resources(parser)
+    parser.add_argument("--encrypt-resume", action="store_true", help="Шифровать контрольные точки")
     parser.add_argument(
         "--chunk-seconds", type=_positive_int, default=120, help="Размер блока от 5 до 600 секунд"
     )
@@ -317,7 +335,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 start=args.start,
                 end=args.end,
             )
-            settings = Settings()
+            settings = Settings(
+                device=args.device,
+                memory_mib=args.memory_mib,
+                threads=args.threads or Settings().threads,
+            )
             if not args.input.is_file():
                 raise ValueError("Файл не найден")
             result = run(settings, args.input.resolve(), trial)
@@ -384,6 +406,9 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         recovery_password=getattr(args, "recovery_password", ""),
         private=getattr(args, "private", False),
         offline=getattr(args, "offline", False),
+        device=args.device,
+        memory_mib=args.memory_mib,
+        idle_minutes=getattr(args, "idle_minutes", 0) or 0,
         retention=getattr(args, "retention_minutes", None) or 0,
         host=args.host if getattr(args, "host", None) is not None else defaults.host,
         port=args.port if getattr(args, "port", None) is not None else defaults.port,

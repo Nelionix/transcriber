@@ -74,7 +74,7 @@ ui["test-models"].onclick = async () => {
     const body = table.createTBody();
     for (const row of rows) {
       const tr = body.insertRow();
-      const values = [row.variant,row.speed.toFixed(2) + "×", Math.ceil(row.memory) + " МиБ"];
+      const values = [row.variant+" · "+row.device.toUpperCase(),row.speed.toFixed(2) + "×", Math.ceil(row.memory) + " МиБ"];
       if (reference) values.push(row.wer == null ? "—" : (100 * row.wer).toFixed(1) + "%");
       for (const value of values) tr.insertCell().textContent = value;
     }

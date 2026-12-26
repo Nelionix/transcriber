@@ -9,6 +9,7 @@ import os
 import pathlib
 import secrets
 import threading
+import time
 import typing
 import webbrowser
 from collections.abc import AsyncIterator
@@ -191,10 +192,28 @@ def create_app(
             begin_model(settings, activate=True, startup=True)
             logger.info("Сервер запущен на http://%s:%d", settings.host, settings.port)
 
+        def unload_idle() -> None:
+            if not settings.idle_minutes or not gate.acquire(blocking=False):
+                return
+            try:
+                if manager.busy:
+                    engine.used = time.monotonic()
+                elif (
+                    engine.ready
+                    and not engine.standby
+                    and time.monotonic() - engine.used >= 60 * settings.idle_minutes
+                ):
+                    transcriber.close()
+                    engine.unload()
+            finally:
+                gate.release()
+
         async def purge() -> None:
             while True:
                 await asyncio.sleep(5)
                 manager.expire()
+                if settings.idle_minutes:
+                    await asyncio.to_thread(unload_idle)
 
         task = asyncio.create_task(purge())
         try:
@@ -289,6 +308,10 @@ def create_app(
             "private": settings.private,
             "encrypted_resume": bool(settings.recovery_password),
             "retention_s": manager.lifetime,
+            "device": getattr(engine, "device", "cpu"),
+            "threads": settings.threads,
+            "standby": getattr(engine, "standby", False),
+            "memory_mib": settings.memory_mib,
             "ready": engine.ready,
             "loading": transfer is not None or engine.loading,
             "transfer": transfer,
