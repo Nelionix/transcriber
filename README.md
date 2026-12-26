@@ -4,7 +4,7 @@
 
 **Локальная расшифровка русской речи с GigaAM v3 и v4**
 
-[![Релиз](https://img.shields.io/badge/Релиз-v1.18.0-6042d9?style=flat-square)](https://github.com/Nelionix/transcriber/releases/tag/v1.18.0)
+[![Релиз](https://img.shields.io/badge/Релиз-v1.19.0-6042d9?style=flat-square)](https://github.com/Nelionix/transcriber/releases/tag/v1.19.0)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![ONNX Runtime на CPU](https://img.shields.io/badge/ONNX_Runtime-CPU-334155?style=flat-square)
 [![Лицензия](https://img.shields.io/badge/License-AGPL--3.0--only-6042d9?style=flat-square)](LICENSE)
@@ -21,6 +21,7 @@
 
 | Что появилось | Как воспользоваться |
 | --- | --- |
+| [1.19.0](https://github.com/Nelionix/transcriber/releases/tag/v1.19.0) | Наблюдение за папкой, постоянная очередь и экспорт в несколько форматов и Obsidian |
 | [1.18.0](https://github.com/Nelionix/transcriber/releases/tag/v1.18.0) | Смысловой поиск, вопросы по нескольким документам и переход к источникам |
 | [1.17.0](https://github.com/Nelionix/transcriber/releases/tag/v1.17.0) | Выбор устройства, контроль памяти и выгрузка при простое |
 | [1.16.0](https://github.com/Nelionix/transcriber/releases/tag/v1.16.0) | Сопоставление голосов между блоками, отдельные каналы и диаграмма разговора |
@@ -151,6 +152,16 @@ uv run --locked transcriber files note-1.ogg note-2.wav --no-speakers --format s
 Без `-o` результат появится в `data/`. При совпадении имён добавляется суффикс `-2`, `-3` и так далее. Для одного входного файла укажите имя результата или существующую папку. Для нескольких файлов укажите папку. Замена существующего результата по заданному пути требует `--overwrite`.
 
 **Формат задаёт `--format`.** Доступны `md` (по умолчанию), `txt`, `docx`, `json`, `srt` и `vtt`. Расширение имени в `-o` само по себе формат не меняет.
+
+## Автоматизация
+
+```bash
+uv run --locked transcriber watch Inbox -o Results --offline --formats md srt json --profile meeting --priority oldest --template "{stem}-{hash}" --obsidian Vault/Meetings
+```
+
+Создайте входную папку заранее. Команда опрашивает её верхний уровень каждые 5 секунд и ждёт два одинаковых замера размера и времени изменения. Для долгого копирования используйте временное расширение, затем переименуйте файл. `--once` выполняет один цикл. Приоритеты `oldest`, `newest` и `shortest` выбирают старые, новые или меньшие по размеру файлы первыми. Профили `meeting`, `dictation`, `subtitles` и `channels` рассчитаны на разговор, диктовку, субтитры и раздельные каналы. Шаблон поддерживает `{stem}`, `{hash}`, `{date}` и `{profile}`.
+
+Для продолжения после перезагрузки запустите ту же команду, например через Планировщик заданий Windows. Очередь `.transcriber.sqlite3` в папке результатов хранит имена, метаданные, контрольные суммы и статус. Дубликаты содержимого в рамках тех же настроек и папки результатов пропускаются. Существующие файлы не заменяются. После прерывания текущая запись обрабатывается заново, с `--resume` можно продолжить с сохранённого блока. Не удаляйте исходники до завершения работы. Экспорт и очередь не зашифрованы. Синхронизация Obsidian может отправлять заметки в сеть, выбирайте локальное хранилище.
 
 ## Живой текст
 

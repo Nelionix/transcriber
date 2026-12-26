@@ -165,6 +165,20 @@ def build_parser() -> argparse.ArgumentParser:
     instruction.add_argument("--prompt", help="Своя инструкция")
     instruction.add_argument("--template", type=pathlib.Path, help="Шаблон инструкции в UTF-8")
     ai.add_argument("-o", "--output", type=pathlib.Path, help="Сохранить ответ в новый файл")
+    watch = subparsers.add_parser("watch", help="Автоматическая расшифровка папки")
+    watch.add_argument("folder", type=pathlib.Path)
+    watch.add_argument("-o", "--output", type=pathlib.Path, required=True)
+    watch.add_argument("--formats", nargs="+", choices=FORMATS, default=["md"])
+    watch.add_argument("--obsidian", type=pathlib.Path)
+    watch.add_argument(
+        "--profile", choices=["meeting", "dictation", "subtitles", "channels"], default="meeting"
+    )
+    watch.add_argument("--priority", choices=["oldest", "newest", "shortest"], default="oldest")
+    watch.add_argument("--template", default="{stem}-{hash}")
+    watch.add_argument("--interval", type=_positive_int, default=5)
+    watch.add_argument("--once", action="store_true")
+    watch.add_argument("--resume", action="store_true")
+    _add_common_model_args(watch)
     bench = subparsers.add_parser("benchmark", help="Сравнить установленные модели")
     _resources(bench)
     bench.add_argument("input", type=pathlib.Path)
@@ -267,6 +281,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "diagnose",
         "ai",
         "benchmark",
+        "watch",
         "serve",
         "models",
         "-h",
@@ -278,7 +293,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv_list)
     from .privacy import configure
 
-    if args.command in ("serve", "files"):
+    if args.command == "watch" and args.private:
+        parser.error("Постоянная очередь несовместима с приватным режимом")
+    if args.command in ("serve", "files", "watch"):
         args.offline |= args.private
         if args.encrypt_resume:
             import getpass
@@ -288,7 +305,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.recovery_password = getpass.getpass("Пароль контрольных точек (от 12 символов): ")
             if len(args.recovery_password) < 12:
                 parser.error("Нужен пароль от 12 символов")
-            if args.command == "files":
+            if args.command in ("files", "watch"):
                 args.resume = True
         if args.private and args.command == "files" and (args.resume or not args.output):
             parser.error("--private для files требует явный -o и несовместим с --resume")
@@ -383,6 +400,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             logger.error("Ошибка подготовки модели: %s", exc)
             return _EXIT_FAILED
         return _EXIT_OK
+    if args.command == "watch":
+        import sqlite3
+
+        from .watch import watch_folder
+
+        try:
+            return watch_folder(_settings_from_args(args), args)
+        except KeyboardInterrupt:
+            return 130
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            logger.error("Ошибка наблюдения за папкой: %s", exc)
+            return 1
     return _cmd_serve(args) if args.command == "serve" else _cmd_files(args)
 
 
