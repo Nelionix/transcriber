@@ -1,0 +1,175 @@
+"""Build for ARM64 with the command-line Android SDK. No model weights in the APK."""
+
+import hashlib
+import importlib.metadata
+import os
+import subprocess
+import tempfile
+import urllib.request
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+OUT = ROOT / "dist"
+SDK = Path(os.environ["ANDROID_HOME"])
+TOOLS = Path(os.getenv("ANDROID_BUILD_TOOLS", SDK / "build-tools/35.0.0"))
+ANDROID = Path(os.getenv("ANDROID_JAR", SDK / "platforms/android-35/android.jar"))
+ORT = "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.22.0/"
+
+
+def get(path, url, checksum):
+    with urllib.request.urlopen(url, timeout=90) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != checksum:
+        raise ValueError(f"Checksum mismatch: {path.name}")
+    path.write_bytes(data)
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def build(tmp):
+    OUT.mkdir(exist_ok=True)
+    get(
+        tmp / "ort.aar",
+        "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar",
+        "04a4617a9c797cf49225595e45b5546081cb34c86ac817581141577d3b7dbfe2",
+    )
+    get(
+        tmp / "ORT-LICENSE",
+        ORT + "LICENSE",
+        "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+    )
+    get(
+        tmp / "ORT-NOTICES",
+        ORT + "ThirdPartyNotices.txt",
+        "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc",
+    )
+    with ZipFile(tmp / "ort.aar") as aar:
+        for name in aar.namelist():
+            if name == "classes.jar" or name.startswith("jni/arm64-v8a/"):
+                aar.extract(name, tmp)
+    dist = importlib.metadata.distribution("onnx-asr")
+    graph = Path(dist.locate_file("onnx_asr/preprocessors/data/gigaam_v4.onnx"))
+    if (
+        hashlib.sha256(graph.read_bytes()).hexdigest()
+        != "0196a5ba14af53db9ed37b8647d2c8f10ecdedaf643c758e30fbd9f1fa84b56f"
+    ):
+        raise ValueError("Check onnx-asr version in uv.lock")
+    resources = tmp / "resources.zip"
+    run(TOOLS / "aapt2", "compile", "--dir", HERE / "res", "-o", resources)
+    raw = tmp / "app.apk"
+    run(
+        TOOLS / "aapt2",
+        "link",
+        "-I",
+        ANDROID,
+        "--manifest",
+        HERE / "AndroidManifest.xml",
+        "-o",
+        raw,
+        resources,
+    )
+    compiler = [
+        "javac",
+        "-source",
+        "8",
+        "-target",
+        "8",
+        "-bootclasspath",
+        os.pathsep.join(map(str, [ANDROID, TOOLS / "core-lambda-stubs.jar"])),
+    ]
+    if os.getenv("ECJ_JAR"):
+        compiler = [
+            "java",
+            "-jar",
+            os.environ["ECJ_JAR"],
+            "-8",
+            "-bootclasspath",
+            os.pathsep.join(map(str, [ANDROID, TOOLS / "core-lambda-stubs.jar"])),
+        ]
+    run(
+        *compiler,
+        "-proc:none",
+        "-encoding",
+        "UTF-8",
+        "-cp",
+        tmp / "classes.jar",
+        "-d",
+        tmp / "classes",
+        *sorted(HERE.glob("*.java")),
+    )
+    run(
+        TOOLS / "d8",
+        "--min-api",
+        "26",
+        "--lib",
+        ANDROID,
+        "--output",
+        tmp,
+        tmp / "classes.jar",
+        *(tmp / "classes").rglob("*.class"),
+    )
+    with ZipFile(raw, "a", ZIP_DEFLATED) as apk:
+        apk.write(tmp / "classes.dex", "classes.dex")
+        apk.write(graph, "assets/gigaam_v4.onnx")
+        apk.write(ROOT / "LICENSE", "assets/LICENSE")
+        for name in ("ORT-LICENSE", "ORT-NOTICES"):
+            apk.write(tmp / name, "assets/" + name)
+        license_file = next(
+            f for f in dist.files if f.name == "LICENSE" and "dist-info" in str(f)
+        )
+        apk.write(dist.locate_file(license_file), "assets/onnx-asr-LICENSE")
+        for lib in (tmp / "jni/arm64-v8a").glob("*.so"):
+            apk.write(lib, "lib/arm64-v8a/" + lib.name)
+    aligned = tmp / "aligned.apk"
+    run(TOOLS / "zipalign", "-f", "-P", "16", "4", raw, aligned)
+    if os.getenv("ANDROID_KEYSTORE"):
+        key = Path(os.environ["ANDROID_KEYSTORE"])
+        apkfile = OUT / "Transcriber-2.0.0-arm64.apk"
+    else:
+        key = OUT / "debug.keystore"
+        os.environ["KS_PASS"] = "android"
+        if not key.exists():
+            run(
+                "keytool",
+                "-genkeypair",
+                "-keystore",
+                key,
+                "-storepass:env",
+                "KS_PASS",
+                "-keypass:env",
+                "KS_PASS",
+                "-alias",
+                "androiddebugkey",
+                "-keyalg",
+                "RSA",
+                "-keysize",
+                "3072",
+                "-validity",
+                "3650",
+                "-dname",
+                "CN=Android Debug,O=Android,C=US",
+            )
+        apkfile = OUT / "Transcriber-2.0.0-arm64-debug.apk"
+    run(
+        TOOLS / "apksigner",
+        "sign",
+        "--ks",
+        key,
+        "--ks-pass",
+        "env:KS_PASS",
+        "--out",
+        apkfile,
+        aligned,
+    )
+    run(TOOLS / "apksigner", "verify", "--verbose", apkfile)
+    run(TOOLS / "aapt", "dump", "badging", apkfile)
+    print(apkfile)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as work:
+        build(Path(work))
