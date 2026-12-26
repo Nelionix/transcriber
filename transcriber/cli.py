@@ -196,6 +196,7 @@ def _add_precision(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--encrypt-resume", action="store_true", help="Шифровать контрольные точки")
     parser.add_argument(
         "--threads",
         type=_positive_int,
@@ -258,6 +259,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command in ("serve", "files"):
         args.offline |= args.private
+        if args.encrypt_resume:
+            import getpass
+
+            if args.private:
+                parser.error("В приватном режиме восстановление отключено")
+            args.recovery_password = getpass.getpass("Пароль контрольных точек (от 12 символов): ")
+            if len(args.recovery_password) < 12:
+                parser.error("Нужен пароль от 12 символов")
+            if args.command == "files":
+                args.resume = True
         if args.private and args.command == "files" and (args.resume or not args.output):
             parser.error("--private для files требует явный -o и несовместим с --resume")
         if args.offline and (
@@ -367,6 +378,7 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         model=args.model if args.model is not None else defaults.model,
         precision=args.precision or defaults.precision,
         vad=args.vad if args.vad is not None else defaults.vad,
+        recovery_password=getattr(args, "recovery_password", ""),
         private=getattr(args, "private", False),
         offline=getattr(args, "offline", False),
         retention=getattr(args, "retention_minutes", None) or 0,

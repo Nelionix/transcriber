@@ -32,6 +32,7 @@ class Settings:
     vad_min_silence_ms: int = 800
     models_dir: pathlib.Path = pathlib.Path("models")
     data_dir: pathlib.Path = pathlib.Path("data")
+    recovery_password: str = dataclasses.field(default="", repr=False)
     private: bool = False
     offline: bool = False
     retention: int = 0

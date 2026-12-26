@@ -287,6 +287,7 @@ def create_app(
             "status": "ok",
             "offline": settings.offline,
             "private": settings.private,
+            "encrypted_resume": bool(settings.recovery_password),
             "retention_s": manager.lifetime,
             "ready": engine.ready,
             "loading": transfer is not None or engine.loading,

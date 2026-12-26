@@ -12,7 +12,7 @@ function database() {
   });
   return storage;
 }
-async function library(method, ...values) {
+async function rawStore(method, ...values) {
   if (confidential) throw new Error("Приватный сеанс");
   const db = await database();
   return new Promise((resolve, reject) => {
@@ -59,6 +59,7 @@ async function showLibrary() {
   const favorites = ui.favorites.checked;
   try {
     const items = await library("getAll");
+    if(vaultLocked()) return;
     if (search !== ui.search.value.trim().toLocaleLowerCase() || favorites !== ui.favorites.checked) return;
     ui.library.replaceChildren();
     for (const {id, date, doc} of items.sort((a,b) => b.date - a.date)) {
@@ -100,7 +101,7 @@ async function showLibrary() {
     }
     if (!ui.library.childElementCount) ui.library.textContent = search || favorites
       ? "Совпадений нет." : "Нажмите «В библиотеку» у готовой расшифровки для автосохранения правок.";
-  } catch { ui.library.textContent = "Локальное хранилище недоступно."; }
+  } catch { ui.library.textContent = vaultLocked() ? "Библиотека заблокирована." : "Локальное хранилище недоступно."; }
 }
 
 function openSaved(id, doc) {

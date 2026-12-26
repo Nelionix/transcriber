@@ -439,6 +439,7 @@ function applyHealth(data) {
     for (let count = 1; count <= data.speakers.max; count++) {
       elements["num-speakers"].add(new Option(String(count), String(count)));
     }
+    if(data.encrypted_resume) elements["resume-note"].textContent="Контрольные точки защищены паролем сервера.";
     elements.speakers.checked = data.speakers.default;
     state.maxBytes = data.max_upload_bytes;
     elements.limit.textContent = "до " + state.maxBytes / 1024 ** 2 + " МиБ";
@@ -783,7 +784,7 @@ async function restore(id) {
   try {
     const saved = await library("get", id);
     if (saved) return showResult(saved.doc);
-  } catch { /* История работает и без IndexedDB. */ }
+  } catch { if (vaultLocked()) { setState("idle"); showView("history"); return; } }
   pollJob(id);
 }
 

@@ -354,6 +354,7 @@ class Transcriber:
                     settings.chunk_seconds,
                     settings.max_pcm_bytes,
                 ),
+                settings.recovery_password,
             )
             if resume
             else None
