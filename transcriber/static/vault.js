@@ -135,6 +135,7 @@ async function lockLibrary() {
   if(!masterKey) return;
   await serialized(async()=>{
     locked=true;
+    resetAssistant();
     masterKey=null;
     ui.library.replaceChildren();
     ui.master.value="";

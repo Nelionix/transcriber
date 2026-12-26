@@ -18,6 +18,7 @@
   <script defer src="/static/compare.js"></script>
   <script defer src="/static/privacy.js"></script>
   <script defer src="/static/assistant.js"></script>
+  <script defer src="/static/research.js"></script>
   <script defer src="/static/text.js"></script>
   <script defer src="/static/studio.js"></script>
   <script defer src="/static/speakers.js"></script>
@@ -376,9 +377,28 @@
                 <option value="minutes">Протокол встречи</option><option value="tasks">Задачи, исполнители и сроки</option>
                 <option value="decisions">Решения</option><option value="quotes">Цитаты с таймкодами</option>
                 <option value="chapters">Главы</option><option value="chat">Чат по записи</option>
-                <option value="custom">Свой шаблон</option>
+                <option value="terms">Термины для словаря</option><option value="custom">Свой шаблон</option>
               </select>
             </div>
+            <details>
+              <summary>Память модели Ollama</summary>
+              <div class="tools"><button id="llm-memory">Оценить</button><button id="llm-load">Загрузить в память</button><button id="llm-unload">Выгрузить</button></div>
+              <p class="hint" id="llm-info" role="status"></p>
+            </details>
+            <details id="research">
+              <summary>Поиск и сравнение записей</summary>
+              <p class="hint">Выберите документы. Для поиска по смыслу текст выбранных записей поступит в API векторизации на том же сервере. Слова ищутся прямо в браузере.</p>
+              <div class="tools"><button id="sources">Выбрать записи</button><button id="every-source">Выбрать все</button></div>
+              <div id="source-list"></div>
+              <div class="tools">
+                <input id="embedder" list="llms" placeholder="Модель векторизации" aria-label="Модель векторизации">
+                <input id="question" placeholder="Вопрос или фраза" aria-label="Вопрос" maxlength="2000">
+                <button id="exact">Найти слова</button><button id="rank">По смыслу</button>
+                <button id="ask-sources">Задать вопрос</button><button id="compare-sources">Сравнить встречи</button>
+              </div>
+              <p class="hint" id="research-status" role="status"></p>
+              <div id="citations"></div>
+            </details>
             <div id="templates" class="tools" hidden>
               <select id="saved-templates" aria-label="Шаблоны"></select>
               <input id="template-name" placeholder="Название шаблона" maxlength="80" aria-label="Название шаблона">

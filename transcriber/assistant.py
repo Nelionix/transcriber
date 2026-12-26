@@ -14,6 +14,19 @@ from .storage import save_document
 
 PORTS = {"ollama": 11434, "lmstudio": 1234, "openai": 8080}
 TASKS = {
+    "terms": (
+        "Извлеки полезные термины и имена. Предложи правила исправления "
+        "распознавания в формате ошибочный вариант => правильное написание, по "
+        "одному на строку. Не выдумывай неизвестные названия. "
+    ),
+    "compare": (
+        "Сравни встречи по решениям, задачам, срокам и противоречиям. Подкрепляй "
+        "каждый вывод метками [S1], [S2] из текста. "
+    ),
+    "sources": (
+        "Ответь на вопрос. Каждое утверждение снабди ссылкой на исходные реплики "
+        "вида [S1]. Используй только номера из материала. "
+    ),
     "brief": "Перескажи суть записи одним коротким абзацем без повторов.",
     "detailed": "Дай подробное резюме по темам с аргументами, выводами и открытыми вопросами.",
     "minutes": "Составь протокол совещания: участники, повестка, "
@@ -207,3 +220,72 @@ def generate(query: Query, root: Path) -> dict[str, Any]:
         logging.getLogger("transcriber").warning("Выбор LLM не сохранён")
         saved = False
     return {"answer": answer, "parts": count, "calls": calls + 1, "saved": saved}
+
+
+class Search(BaseModel):
+    connection: Connection
+    question: str = Field(min_length=1, max_length=2000)
+    passages: list[str] = Field(min_length=1, max_length=5000)
+
+
+def rank(query: Search) -> list[int]:
+    """Score bounded batches without keeping an embedding database on disk."""
+    import numpy as np
+
+    cfg = query.connection
+    if not cfg.model or cfg.model not in available(cfg):
+        raise ValueError("Выберите установленную локальную модель векторизации.")
+    native = cfg.provider == "ollama"
+    scores: list[float] = []
+    if sum(map(len, query.passages)) > 2000000 or max(map(len, query.passages)) > 2000:
+        raise ValueError("Сократите выборку.")
+    for start in range(0, len(query.passages), 16):
+        batch = [query.question, *query.passages[start : start + 16]]
+        data = _request(
+            cfg, "/api/embed" if native else "/v1/embeddings", {"model": cfg.model, "input": batch}
+        )
+        try:
+            rows = (
+                data["embeddings"]
+                if native
+                else [
+                    item["embedding"]
+                    for item in sorted(data["data"], key=lambda item: item["index"])
+                ]
+            )
+            vectors = np.asarray(rows, dtype=np.float64)
+            if vectors.ndim != 2 or len(vectors) != len(batch) or not np.isfinite(vectors).all():
+                raise ValueError
+            norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+            if not np.isfinite(norms).all() or np.any(norms == 0):
+                raise ValueError
+            vectors /= norms
+            scores.extend((vectors[1:] @ vectors[0]).tolist())
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            raise ValueError("Проверьте поддержку векторизации у модели.") from exc
+    return sorted(range(len(scores)), key=scores.__getitem__, reverse=True)[:12]
+
+
+def manage(cfg: Connection, action: str) -> dict[str, Any]:
+    if cfg.provider != "ollama" or not cfg.model or cfg.model not in available(cfg):
+        raise ValueError("Выберите установленную локальную модель Ollama.")
+    if action in ("load", "unload"):
+        _request(
+            cfg,
+            "/api/generate",
+            {"model": cfg.model, "keep_alive": 0 if action == "unload" else "10m", "stream": False},
+        )
+
+    def size(endpoint: str, field: str) -> int:
+        for row in _request(cfg, endpoint).get("models", []):
+            if isinstance(row, dict) and row.get("name") == cfg.model:
+                value = row.get(field, 0)
+                if isinstance(value, int) and value >= 0:
+                    return value // 1048576
+        return 0
+
+    return {
+        "size": size("/api/tags", "size"),
+        "loaded": size("/api/ps", "size"),
+        "vram": size("/api/ps", "size_vram"),
+    }

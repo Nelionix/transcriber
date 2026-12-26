@@ -100,3 +100,7 @@ details + details { border-top: var(--line) solid var(--stroke); }
 [data-voice="4"] { border-color:#d45782; }
 [data-voice="5"] { border-color:#728a36; }
 #talk-list button, #merge-voices select { max-width:100%; overflow-wrap:anywhere; }
+#source-list, #citations { max-height:24rem; overflow:auto; overflow-wrap:anywhere; }
+#source-list label { display:flex; gap:.6rem; padding:.4rem 0; align-items:center; }
+#citations button { max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+#citations p { white-space:pre-wrap; }

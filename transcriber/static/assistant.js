@@ -8,6 +8,7 @@ let templates = new Map();
 if (!confidential) try { templates = new Map(JSON.parse(localStorage.getItem("transcriber.templates") || "[]")); } catch {}
 
 function resetAssistant() {
+  clearResearch();
   aiVersion++;
   conversation = [];
   ui.dialogue.replaceChildren();

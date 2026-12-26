@@ -374,9 +374,9 @@ def create_app(
 
     @app.post("/api/ai/{action}")
     async def local_ai(action: str, request: fastapi.Request) -> fastapi.Response:
-        from .assistant import Connection, Query, available, generate
+        from .assistant import Connection, Query, Search, available, generate, manage, rank
 
-        if action not in ("models", "generate"):
+        if action not in ("models", "generate", "rank", "load", "unload", "memory"):
             raise fastapi.HTTPException(404, "Неизвестная операция")
         if settings.private:
             raise fastapi.HTTPException(403, "Ассистент отключён в приватном режиме")
@@ -385,17 +385,23 @@ def create_app(
         try:
             body = await _json_body(request)
             try:
-                payload = (
-                    Connection.model_validate_json(body)
-                    if action == "models"
-                    else Query.model_validate_json(body)
-                )
+                payload: Connection | Query | Search
+                if action == "rank":
+                    payload = Search.model_validate_json(body)
+                elif action == "generate":
+                    payload = Query.model_validate_json(body)
+                else:
+                    payload = Connection.model_validate_json(body)
             except ValueError as exc:
                 raise fastapi.HTTPException(
                     400, "Проверьте порт, модель, текст и размер контекста"
                 ) from exc
             try:
+                if isinstance(payload, Search):
+                    return JSONResponse(await asyncio.to_thread(rank, payload))
                 if isinstance(payload, Connection):
+                    if action != "models":
+                        return JSONResponse(await asyncio.to_thread(manage, payload, action))
                     return JSONResponse(await asyncio.to_thread(available, payload))
                 return JSONResponse(await asyncio.to_thread(generate, payload, settings.models_dir))
             except ValueError as exc:
