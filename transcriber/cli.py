@@ -86,6 +86,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve = subparsers.add_parser("serve", help="Запустить веб-интерфейс")
     _add_common_model_args(serve)
     serve.add_argument(
+        "--retention-minutes", type=_positive_int, help="Срок хранения результатов в памяти"
+    )
+    serve.add_argument(
         "--host", type=_host_address, default=None, help="Адрес сервера (по умолчанию 127.0.0.1)"
     )
     serve.add_argument(
@@ -202,6 +205,12 @@ def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--chunk-seconds", type=_positive_int, default=120, help="Размер блока от 5 до 600 секунд"
     )
+    parser.add_argument(
+        "--offline", action="store_true", help="Только локальные модели и соединения"
+    )
+    parser.add_argument(
+        "--private", action="store_true", help="Офлайн без истории и автосохранения"
+    )
     parser.add_argument("--max-upload-mib", type=_positive_int, help="Лимит файла в МиБ")
     parser.add_argument(
         "--max-pcm-mib", type=_positive_int, help="Лимит декодированного звука в МиБ"
@@ -245,6 +254,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv_list = ["files", *argv_list]
     parser = build_parser()
     args = parser.parse_args(argv_list)
+    from .privacy import configure
+
+    if args.command in ("serve", "files"):
+        args.offline |= args.private
+        if args.private and args.command == "files" and (args.resume or not args.output):
+            parser.error("--private для files требует явный -o и несовместим с --resume")
+        if args.offline and (
+            getattr(args, "host", None) not in (None, "localhost", "127.0.0.1", "::1")
+            or os.getenv("TRANSCRIBER_PUBLIC_ORIGIN")
+        ):
+            parser.error("Офлайн-режим допускает только локальный запуск")
+    configure(getattr(args, "offline", False), getattr(args, "private", False))
     if not 5 <= getattr(args, "chunk_seconds", 120) <= 600:
         parser.error("--chunk-seconds должен быть от 5 до 600")
     if getattr(args, "resume", False) and getattr(args, "redact", False):
@@ -346,6 +367,9 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         model=args.model if args.model is not None else defaults.model,
         precision=args.precision or defaults.precision,
         vad=args.vad if args.vad is not None else defaults.vad,
+        private=getattr(args, "private", False),
+        offline=getattr(args, "offline", False),
+        retention=getattr(args, "retention_minutes", None) or 0,
         host=args.host if getattr(args, "host", None) is not None else defaults.host,
         port=args.port if getattr(args, "port", None) is not None else defaults.port,
         timestamps=getattr(args, "timestamps", False) or defaults.timestamps,
@@ -507,7 +531,7 @@ def _cmd_files(args: argparse.Namespace) -> int:
                     num_speakers=_num_speakers_setting(args),
                 )
                 del audio_bytes
-                if not remembered:
+                if not remembered and not settings.private:
                     catalog.remember(settings)
                     remembered = True
                 out_path = transcript.saved_path
@@ -541,13 +565,18 @@ def _cmd_files(args: argparse.Namespace) -> int:
                     else f"скорость {speed:.2f} от реального времени"
                 )
                 print(
-                    f"{path.name}: сохранено в {out_path} "
-                    f"(длительность {duration:.0f} с, обработка {elapsed:.0f} с{speakers_part}, "
-                    f"{speed_text})"
+                    "Готово"
+                    if settings.private
+                    else f"{path.name}: сохранено в {out_path} "
+                    f"(длительность {duration:.0f} с, обработка {elapsed:.0f} с{speakers_part},"
+                    f" {speed_text})"
                 )
             except Exception as exc:
                 failures += 1
-                logger.error("Ошибка при обработке %s: %s", path, exc)
+                if settings.private:
+                    print("Ошибка обработки записи", file=sys.stderr)
+                else:
+                    logger.error("Ошибка при обработке %s: %s", path, exc)
     finally:
         close = getattr(transcriber, "close", None)
         if close is not None:

@@ -42,6 +42,7 @@ def _session_options(threads: int | None) -> Any:
         return None
     import onnxruntime as rt
 
+    rt.disable_telemetry_events()
     options = rt.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = threads

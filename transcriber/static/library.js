@@ -13,6 +13,7 @@ function database() {
   return storage;
 }
 async function library(method, ...values) {
+  if (confidential) throw new Error("Приватный сеанс");
   const db = await database();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("docs", method.startsWith("get") ? "readonly" : "readwrite");
@@ -118,7 +119,7 @@ function openSaved(id, doc) {
 
 ui.search.oninput = showLibrary;
 ui.favorites.onchange = showLibrary;
-try { ui.dictionary.value = localStorage.getItem("transcriber.dictionary") || ""; } catch {}
+if (!confidential) try { ui.dictionary.value = localStorage.getItem("transcriber.dictionary") || ""; } catch {}
 ui["save-dictionary"].onclick = () => {
   try {
     localStorage.setItem("transcriber.dictionary", ui.dictionary.value);

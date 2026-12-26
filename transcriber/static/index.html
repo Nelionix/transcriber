@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" spellcheck="false">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -35,6 +35,7 @@
     </div>
   </header>
   <main class="wrap">
+    <p class="hint" id="policy" hidden></p>
     <aside id="transfer" hidden>
       <span id="transfer-text" role="status"></span>
       <progress id="transfer-progress" aria-label="Подготовка модели"></progress>
@@ -375,7 +376,7 @@
         <div id="result-text"></div>
         <div id="editor" hidden>
           <label for="draft">Отдельная копия Markdown. Изменения здесь не влияют на реплики.</label>
-          <textarea id="draft" rows="14" spellcheck="true"></textarea>
+          <textarea id="draft" rows="14" spellcheck="false"></textarea>
         </div>
       </div>
       <p id="saved-path" class="caption"></p>

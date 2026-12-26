@@ -136,6 +136,7 @@ def create_app(
     authorization = b"Basic " + base64.b64encode(f"transcriber:{password}".encode())
     manager = JobManager(transcriber, max_upload_bytes=settings.max_upload_bytes)
 
+    manager.lifetime = 60 if settings.private else settings.retention * 60
     transfer: dict[str, object] | None = None
     model_error: str | None = None
 
@@ -169,7 +170,7 @@ def create_app(
                     transcriber.activate(target, candidate)
                     settings, engine = target, candidate
                     app.state.settings, app.state.engine = settings, engine
-                if not catalog.remember(target):
+                if not settings.private and not catalog.remember(target):
                     model_error = "Модель работает, но сохранить выбор в папке models не удалось."
             except Exception:
                 logger.exception("Ошибка подготовки %s (%s)", target.model, target.precision)
@@ -189,7 +190,18 @@ def create_app(
         if start_model_loading:
             begin_model(settings, activate=True, startup=True)
             logger.info("Сервер запущен на http://%s:%d", settings.host, settings.port)
-        yield
+
+        async def purge() -> None:
+            while True:
+                await asyncio.sleep(5)
+                manager.expire()
+
+        task = asyncio.create_task(purge())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         # Дожидаемся выполняющегося задания в пределах отпущенного времени:
         # благодаря атомарной записи файл результата либо полный, либо его нет.
         await asyncio.to_thread(manager.stop, settings.shutdown_grace_s)
@@ -273,6 +285,9 @@ def create_app(
         """Состояние сервера: модель, детекторы речи, лимит размера."""
         return {
             "status": "ok",
+            "offline": settings.offline,
+            "private": settings.private,
+            "retention_s": manager.lifetime,
             "ready": engine.ready,
             "loading": transfer is not None or engine.loading,
             "transfer": transfer,
@@ -339,6 +354,8 @@ def create_app(
 
         if action not in ("models", "generate"):
             raise fastapi.HTTPException(404, "Неизвестная операция")
+        if settings.private:
+            raise fastapi.HTTPException(403, "Ассистент отключён в приватном режиме")
         if not ai_gate.acquire(blocking=False):
             raise fastapi.HTTPException(409, "Дождитесь ответа ассистента")
         try:
@@ -538,6 +555,8 @@ def create_app(
             sound = audio.Sound.model_validate_json(fields.get("sound", "{}"))
         except ValueError:
             return JSONResponse({"error": "Проверьте настройки звука"}, status_code=400)
+        if settings.private:
+            resume = save = False
         owned = resources.pop_all()
         try:
             job = manager.submit(
@@ -564,6 +583,12 @@ def create_app(
             raise
         logger.info("Задание принято")
         return JSONResponse({"id": job.id}, status_code=202)
+
+    @app.delete("/api/transcriptions/{job_id}")
+    def forget_job(job_id: str) -> fastapi.Response:
+        if not manager.forget(job_id):
+            raise fastapi.HTTPException(404, "Нет завершённого задания")
+        return fastapi.Response(status_code=204)
 
     @app.get("/api/transcriptions/{job_id}")
     def job_status(job_id: str) -> fastapi.Response:
@@ -608,11 +633,16 @@ def create_app(
     @app.get("/")
     def index() -> fastapi.Response:
         """Главная страница интерфейса."""
-        return _file_response(_STATIC_DIR / "index.html", "text/html; charset=utf-8")
+        page = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        if settings.private:
+            page = page.replace('<html lang="ru"', '<html lang="ru" data-private="1"')
+        return fastapi.responses.HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
     @app.get("/static/{name}")
     def static_file(name: str) -> fastapi.Response:
         """Статические файлы: сценарий, стили, значок."""
+        if name == "index.html":
+            return index()
         path = _static_path(name)
         if path is None:
             return JSONResponse({"error": "Запись не найдена"}, status_code=404)

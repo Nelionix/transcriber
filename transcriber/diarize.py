@@ -113,6 +113,8 @@ def ensure_models(settings: Settings) -> tuple[pathlib.Path, pathlib.Path]:
             raise DiarizationError(f"Файл модели поврежден: {path}. Удалите его и повторите.")
     if seg_path.is_file() and emb_path.is_file():
         return seg_path, emb_path
+    if settings.offline or os.environ.get("TRANSCRIBER_OFFLINE") == "1":
+        raise DiarizationError("Для офлайн-режима заранее загрузите модели разделения говорящих")
     try:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as exc:

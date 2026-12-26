@@ -32,6 +32,9 @@ class Settings:
     vad_min_silence_ms: int = 800
     models_dir: pathlib.Path = pathlib.Path("models")
     data_dir: pathlib.Path = pathlib.Path("data")
+    private: bool = False
+    offline: bool = False
+    retention: int = 0
     host: str = "127.0.0.1"
     port: int = 7641
     timestamps: bool = False

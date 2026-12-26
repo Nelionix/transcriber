@@ -7,7 +7,6 @@ import email.parser
 import email.policy
 import io
 import pathlib
-import tempfile
 from contextlib import ExitStack
 from typing import Any, BinaryIO
 
@@ -18,6 +17,7 @@ from python_multipart.multipart import parse_options_header
 
 from .audio import Media
 from .config import limit_text
+from .privacy import temporary
 
 OVERHEAD = 64 * 1024
 
@@ -111,7 +111,7 @@ async def read_upload(
     path = None
     sink: BinaryIO
     if not length or length > 16 * 1024**2:
-        folder = resources.enter_context(tempfile.TemporaryDirectory(prefix="transcriber-"))
+        folder = resources.enter_context(temporary())
         path = pathlib.Path(folder) / "audio"
         sink = resources.enter_context(path.open("xb"))
     else:

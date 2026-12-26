@@ -5,7 +5,7 @@ let conversation = [];
 let aiVersion = 0;
 let aiConfigured = false;
 let templates = new Map();
-try { templates = new Map(JSON.parse(localStorage.getItem("transcriber.templates") || "[]")); } catch {}
+if (!confidential) try { templates = new Map(JSON.parse(localStorage.getItem("transcriber.templates") || "[]")); } catch {}
 
 function resetAssistant() {
   aiVersion++;

@@ -34,6 +34,7 @@ class Job:
     result: Transcript | None
     created_at: datetime
     started: float = dataclasses.field(default_factory=time.monotonic)
+    finished_at: float = 0
     paused_at: float | None = None
     paused_s: float = 0
     blocks: int = 0
@@ -76,6 +77,7 @@ class JobManager:
     _MAX_FINISHED = 20
 
     def __init__(self, transcriber: Transcriber, *, max_upload_bytes: int) -> None:
+        self.lifetime = 0
         self._transcriber = transcriber
         self.usage = Usage()
         self._max_upload_bytes = max_upload_bytes
@@ -212,6 +214,7 @@ class JobManager:
                     job.result = result
                     job.progress = 1.0
                     job.status = "done"
+                job.finished_at = time.monotonic()
                 self._finished.append(job)
                 del self._finished[: -self._MAX_FINISHED]
                 self._inflight = self._control = None
@@ -235,7 +238,22 @@ class JobManager:
                 return self._control.cancel()
             return False
 
+    def expire(self) -> None:
+        if self.lifetime:
+            with self._lock:
+                cutoff = time.monotonic() - self.lifetime
+                self._finished[:] = [j for j in self._finished if j.finished_at > cutoff]
+
+    def forget(self, job_id: str) -> bool:
+        with self._lock:
+            for job in self._finished:
+                if job.id == job_id:
+                    self._finished.remove(job)
+                    return True
+            return False
+
     def get(self, job_id: str) -> Job | None:
+        self.expire()
         with self._lock:
             if self._inflight is not None and self._inflight.id == job_id:
                 return dataclasses.replace(self._inflight)

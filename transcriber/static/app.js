@@ -2,6 +2,7 @@
 
 /* Веб-интерфейс транскрибации: состояния, загрузка файла, запись с микрофона. */
 
+const confidential = document.documentElement.dataset.private === "1";
 const state = {
   status: "idle",
   result: null,
@@ -46,12 +47,12 @@ function setTheme(theme) {
 }
 
 const systemTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-try { setTheme(localStorage.getItem("transcriber.theme") || systemTheme); }
+if (!confidential) try { setTheme(localStorage.getItem("transcriber.theme") || systemTheme); }
 catch { setTheme(systemTheme); }
 elements.theme.onclick = () => {
   const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   setTheme(theme);
-  try { localStorage.setItem("transcriber.theme", theme); } catch { /* Необязательно. */ }
+  if (!confidential) try { localStorage.setItem("transcriber.theme", theme); } catch { /* Необязательно. */ }
 };
 if (["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)) {
   elements.location.textContent = "Обработка на этом компьютере";
@@ -419,10 +420,19 @@ function modelError(message) {
 }
 
 function applyHealth(data) {
+  if (Boolean(data.private) !== confidential) { state.modelReady=false; modelError("Режим сервера изменился. Обновите страницу."); return; }
   const previous = health;
   health = data;
   if (!state.initialSettings) {
     state.initialSettings = true;
+    elements.policy.hidden = !data.offline;
+    elements.policy.textContent = confidential ? "Приватный сеанс · Без сети, истории и автосохранения. Скачайте результат до закрытия страницы." : "Офлайн · Только локальные модели";
+    if (confidential) {
+      elements.save.checked = elements.resume.checked = false;
+      elements.save.parentElement.hidden = elements.resume.parentElement.hidden = true;
+      for (const id of ["keep","assistant","save-dictionary"]) elements[id].hidden = true;
+      document.querySelector('[data-view="history"]').hidden = true;
+    }
     const vad = elements["vad-select"];
     data.vad.options.forEach(opt => vad.add(new Option(opt.label, opt.id)));
     vad.value = data.vad.default;
@@ -646,6 +656,7 @@ function pollJob(jobId) {
     if (job.reused) metrics.push("восстановлено — " + job.reused);
     if (job.eta_s != null && !job.paused) metrics.push("осталось ≈ " + formatSeconds(job.eta_s));
     elements.usage.textContent = metrics.join(" · ");
+    if (confidential && ["done","cancelled","error"].includes(job.status)) fetch("/api/transcriptions/"+jobId,{method:"DELETE"}).catch(()=>{});
     if (job.status === "cancelled") {
       rememberActive(null);
       setState(state.file ? "ready" : "idle");
@@ -684,10 +695,12 @@ function canLeave() {
 }
 
 function sessionGet(key) {
+  if (confidential) return null;
   try { return sessionStorage.getItem("transcriber." + key); } catch { return null; }
 }
 
 function sessionSet(key, value) {
+  if (confidential) return;
   try {
     if (value) sessionStorage.setItem("transcriber." + key, value);
     else sessionStorage.removeItem("transcriber." + key);
@@ -722,7 +735,18 @@ function renderHistory() {
     title.textContent = "Получаем название…";
     entry.append(icon("wave"), title, time, icon("right"));
     entry.onclick = () => restore(id);
-    elements.history.append(entry);
+    const remove=document.createElement("button");
+    remove.textContent="Удалить из памяти сервера";
+    remove.onclick=async()=>{
+      try {
+        const res=await fetch("/api/transcriptions/"+id,{method:"DELETE"});
+        if (!res.ok && res.status!==404) throw new Error();
+        removeFromHistory(id);
+        if(sessionGet("active")===id) rememberActive(null);
+        renderHistory();
+      } catch { setStatus("Не удалось удалить задание."); }
+    };
+    elements.history.append(entry,remove);
     fetch("/api/transcriptions/" + id).then(async response => {
       if (response.status === 404) {
         title.textContent = "Результат недоступен на сервере";

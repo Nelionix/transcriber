@@ -11,7 +11,6 @@ import math
 import os
 import pathlib
 import subprocess
-import tempfile
 import threading
 import wave
 from collections.abc import Generator, Iterator
@@ -19,6 +18,7 @@ from typing import BinaryIO
 
 import numpy as np
 
+from .privacy import temporary
 from .sound import Sound, measure
 
 logger = logging.getLogger("transcriber.audio")
@@ -62,7 +62,7 @@ def _source(source: Media) -> Iterator[tuple[str, tuple[int, ...]]]:
         # closed file and seek through it, regardless of the upload filename.
         with contextlib.ExitStack() as stack:
             try:
-                directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="transcriber-"))
+                directory = stack.enter_context(temporary())
                 path = pathlib.Path(directory, "media")
                 path.write_bytes(source)
             except OSError as exc:
@@ -147,10 +147,7 @@ def _blocks(
             if code or not total:
                 errors.join()
                 logger.warning(
-                    "FFmpeg завершил декодирование с кодом %d, получено %d байт PCM. %r",
-                    code,
-                    total,
-                    diagnostic.decode("utf-8", "replace").strip(),
+                    "FFmpeg завершил декодирование с кодом %d, получено %d байт PCM", code, total
                 )
                 raise AudioDecodeError("Не удалось прочитать аудиофайл. Проверьте формат записи.")
         finally:
