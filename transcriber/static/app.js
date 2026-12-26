@@ -125,6 +125,7 @@ function updateControls(name) {
   elements.empty.hidden = !!state.file || name === "recording";
   elements.preview.hidden = !state.file || name === "recording";
   elements.sound.hidden = !state.file || busy || name === "done";
+  elements.capture.hidden = busy || name === "done";
   elements.benchmark.hidden = !state.file || busy || name === "done";
   elements["pick-btn"].querySelector("span").textContent = state.file ? "Заменить файл" : "Выбрать файл";
   elements.sources.hidden = ["permission", "recording", "processing"].includes(name);
@@ -324,13 +325,14 @@ function startRecording() {
   elements["preview-audio"].pause();
   setState("permission");
   setStatus("Ожидание доступа к микрофону…");
-  navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+  captureSource().then((stream) => {
     if (attempt !== state.recordingAttempt || state.status !== "permission") {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
     setStatus("");
     state.recorderStream = stream;
+    startMonitor(stream);
     const mime = pickRecorderMime();
     state.recorder = mime ? new MediaRecorder(stream, { mimeType: mime })
       : new MediaRecorder(stream);
@@ -345,7 +347,7 @@ function startRecording() {
         showError("Запись превышает лимит сервера. Запишите более короткий фрагмент.");
         return;
       }
-      if (event.data.size > 0) chunks.push(event.data);
+      if (event.data.size > 0) { chunks.push(event.data); backupChunk(event.data); }
     };
     state.recorder.onerror = () => {
       ++state.recordingAttempt;
@@ -386,6 +388,7 @@ function startRecording() {
 }
 
 function stopRecorderTracks() {
+  endMonitor();
   if (state.recordTimer) {
     clearInterval(state.recordTimer);
     state.recordTimer = null;

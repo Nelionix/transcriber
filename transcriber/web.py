@@ -380,6 +380,32 @@ def create_app(
         finally:
             ai_gate.release()
 
+    @app.post("/api/live")
+    async def live(request: fastapi.Request) -> fastapi.Response:
+        import numpy as np
+
+        if not engine.ready or manager.busy or not gate.acquire(blocking=False):
+            raise fastapi.HTTPException(409, "Модель занята")
+        try:
+            async with asyncio.timeout(15):
+                data = bytearray()
+                async for part in request.stream():
+                    if len(data) + len(part) > 16000 * 2 * 15:
+                        raise fastapi.HTTPException(413, "Допустимо до 15 секунд PCM")
+                    data.extend(part)
+            if not data or len(data) % 2:
+                raise fastapi.HTTPException(400, "Нужен PCM 16 бит")
+            wave = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768
+
+            def decode_live() -> str:
+                return " ".join(seg.text for seg in engine.iter_segments(wave))
+
+            return JSONResponse({"text": await asyncio.to_thread(decode_live)})
+        except TimeoutError as exc:
+            raise fastapi.HTTPException(408, "Время передачи истекло") from exc
+        finally:
+            gate.release()
+
     @app.post("/api/audio")
     async def inspect_audio(request: fastapi.Request, full: bool = False) -> fastapi.Response:
         if not gate.acquire(blocking=False):

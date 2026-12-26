@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/editor.css">
   <script defer src="/static/app.js"></script>
+  <script defer src="/static/live.js"></script>
   <script defer src="/static/sound.js"></script>
   <script defer src="/static/editor.js"></script>
   <script defer src="/static/library.js"></script>
@@ -72,6 +73,25 @@
               <p id="record-timer">00:00</p>
               <button id="stop-btn"><svg aria-hidden="true"><use href="/static/icons.svg#mic"/></svg> Остановить запись</button>
             </div>
+          </div>
+          <details id="capture" class="drawer">
+            <summary>Запись и живой текст</summary>
+            <div class="tools">
+              <select id="device" aria-label="Источник звука"><option value="">Микрофон по умолчанию</option></select>
+              <button id="devices">Найти устройства</button>
+              <label><input id="streaming" type="checkbox"> Распознавать во время записи</label>
+              <label>Фрагмент <select id="delay"><option>3</option><option selected>6</option><option>12</option></select> с</label>
+            </div>
+            <div class="tools" id="safety">
+              <label><input type="checkbox" id="safety-copy"> Копия звука в браузере без шифрования</label>
+              <button id="retrieve">Восстановить запись</button><button id="clear-audio">Удалить копию</button>
+            </div>
+            <p class="hint" id="mic-hint">Нажмите кнопку записи выше. Для захвата вкладки разрешите передачу звука.</p>
+          </details>
+          <div id="monitor" hidden>
+            <meter min="0" max="1" id="level" aria-label="Уровень звука"></meter>
+            <span class="hint" id="clip"></span>
+            <div id="live-text" aria-live="polite"></div>
           </div>
           <details id="sound" class="drawer" hidden>
             <summary>Звук и дорожки</summary>

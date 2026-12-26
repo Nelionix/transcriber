@@ -4,7 +4,7 @@
 
 **Локальная расшифровка русской речи с GigaAM v3 и v4**
 
-[![Релиз](https://img.shields.io/badge/Релиз-v1.14.0-6042d9?style=flat-square)](https://github.com/Nelionix/transcriber/releases/tag/v1.14.0)
+[![Релиз](https://img.shields.io/badge/Релиз-v1.15.0-6042d9?style=flat-square)](https://github.com/Nelionix/transcriber/releases/tag/v1.15.0)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![ONNX Runtime на CPU](https://img.shields.io/badge/ONNX_Runtime-CPU-334155?style=flat-square)
 [![Лицензия](https://img.shields.io/badge/License-AGPL--3.0--only-6042d9?style=flat-square)](LICENSE)
@@ -21,6 +21,7 @@
 
 | Что появилось | Как воспользоваться |
 | --- | --- |
+| [1.15.0](https://github.com/Nelionix/transcriber/releases/tag/v1.15.0) | Живая расшифровка с микрофона или вкладки и восстановление аудио |
 | [1.14.0](https://github.com/Nelionix/transcriber/releases/tag/v1.14.0) | Защита библиотеки паролем, перенос зашифрованных архивов и защита контрольных точек |
 | [1.13.0](https://github.com/Nelionix/transcriber/releases/tag/v1.13.0) | Офлайн-режим, приватный сеанс и удаление завершённых заданий |
 | [1.12.0 · Редактор и корректура](https://github.com/Nelionix/transcriber/releases/tag/v1.12.0) | [Исправить реплику](#редактор-и-корректура), перенести границы на волне, проверить спорные места и восстановить одну из 30 версий |
@@ -147,6 +148,12 @@ uv run --locked transcriber files note-1.ogg note-2.wav --no-speakers --format s
 Без `-o` результат появится в `data/`. При совпадении имён добавляется суффикс `-2`, `-3` и так далее. Для одного входного файла укажите имя результата или существующую папку. Для нескольких файлов укажите папку. Замена существующего результата по заданному пути требует `--overwrite`.
 
 **Формат задаёт `--format`.** Доступны `md` (по умолчанию), `txt`, `docx`, `json`, `srt` и `vtt`. Расширение имени в `-o` само по себе формат не меняет.
+
+## Живой текст
+
+Раскройте «Запись и живой текст», выберите микрофон или звук вкладки и включите промежуточный текст. Длина фрагмента — 3, 6 или 12 секунд. Паузы в речи позволяют отдать звук раньше. При перегрузке возможны пропуски в предпросмотре. После остановки нажмите «Расшифровать» для полной обработки с настройками. Захват системного звука зависит от ОС и браузера, нужен HTTPS или localhost.
+
+Дополнительная копия фрагментов хранится в IndexedDB без шифрования до удаления или создания следующей копии. Восстановление после сбоя зависит от формата MediaRecorder и квоты браузера. Приватный режим отключает копию. API живого текста принимает POST /api/live с моно PCM 16 кГц, signed 16-bit little-endian, до 15 секунд.
 
 ## Звук и дорожки
 

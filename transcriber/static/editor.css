@@ -89,3 +89,6 @@ details + details { border-top: var(--line) solid var(--stroke); }
 #proof-nav { white-space: normal; gap: var(--s2); background: var(--tint); padding: var(--s2); border-radius: var(--radius); }
 #reason { flex: 1 1 8rem; }
 #result-text .inspecting { border-radius: var(--radius-sm); outline-offset: var(--s2); }
+#monitor { padding: var(--s4); overflow-wrap: anywhere; }
+#level { display: block; width: 100%; }
+#live-text { max-height: 12rem; overflow: auto; margin-block: var(--s2); }

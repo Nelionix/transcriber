@@ -154,6 +154,7 @@ ui.erase.onclick=async()=>{
   if(!canLeave() || !confirm("Удалить всю библиотеку браузера, словарь, настройки и шаблоны? Удаление необратимо.")) return;
   await serialized(async()=>{
     await replaceLibrary([]);
+    await storeAudio("clear");
     for(const area of [sessionStorage,localStorage]) {
       for(const key of Object.keys(area)) if(key.startsWith("transcriber.")) area.removeItem(key);
     }
