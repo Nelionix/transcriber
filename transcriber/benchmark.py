@@ -26,7 +26,7 @@ class Trial(BaseModel):
     end: float | None = Field(default=None, gt=0)
     reference: str = Field(default="", max_length=32000)
     priority: Literal["speed", "memory", "accuracy"] = "speed"
-    channel: Literal[1, 2] | None = None
+    channel: Literal[1, 2, 3, 4, 5, 6, 7, 8] | None = None
 
     @model_validator(mode="after")
     def check_options(self) -> Self:
@@ -109,7 +109,10 @@ def _measure(settings: Settings, source: audio.Media, trial: Trial) -> dict[str,
     start = int(trial.start * rate)
     end = int(trial.end * rate) if trial.end is not None else None
     for pcm, _ in audio.stream(
-        source, seconds=settings.chunk_seconds, limit=settings.max_pcm_bytes
+        source,
+        sound=audio.Sound(channel="separate") if trial.channel else None,
+        seconds=settings.chunk_seconds,
+        limit=settings.max_pcm_bytes,
     ):
         offset = max(cursor, start)
         right = cursor + len(pcm)

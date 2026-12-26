@@ -7,7 +7,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 Profile = Literal["original", "auto", "dictation", "watch", "meeting", "phone", "street", "studio"]
-Channel = Literal["both", "left", "right", "mix"]
+Channel = Literal["both", "left", "right", "mix", "separate"]
 PROFILES = get_args(Profile)
 CHANNELS = get_args(Channel)
 PRESETS = {

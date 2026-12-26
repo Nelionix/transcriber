@@ -314,3 +314,78 @@ def speaker_shares(segments: list[Segment], num_speakers: int) -> dict[int, floa
         if seg.speaker is not None and seg.speaker in per_speaker:
             per_speaker[seg.speaker] += max(0.0, seg.end - seg.start)
     return {speaker: round(100.0 * value / total) for speaker, value in per_speaker.items()}
+
+
+class Voices:
+    """Match distinct local labels one-to-one within one recording only."""
+
+    def __init__(self, settings: Settings, requested: int | None):
+        self.path = pathlib.Path(settings.diarization_dir) / "embedding.onnx"
+        self.limit = requested or settings.max_speakers
+        self.extractor: Any = None
+        self.profiles: dict[int, np.ndarray] = {}
+        self.count = 0
+
+    def match(self, samples: np.ndarray, segments: list[Segment]) -> list[Segment]:
+        if not self.path.is_file() or not segments:
+            return segments
+        vectors: dict[int, np.ndarray] = {}
+        labels = sorted({seg.speaker for seg in segments if seg.speaker})
+        try:
+            if self.extractor is None:
+                import sherpa_onnx
+
+                self.extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
+                    sherpa_onnx.SpeakerEmbeddingExtractorConfig(str(self.path), num_threads=1)
+                )
+            for label in labels:
+                seg = max(
+                    (s for s in segments if s.speaker == label), key=lambda s: s.end - s.start
+                )
+                start = max(0, int(seg.start * 16000))
+                clip = samples[start : min(start + 128000, int(seg.end * 16000))]
+                if len(clip) < 8000:
+                    continue
+                stream = self.extractor.create_stream()
+                stream.accept_waveform(16000, clip.mean(axis=1, dtype=np.float32))
+                stream.input_finished()
+                if self.extractor.is_ready(stream):
+                    vector = np.asarray(self.extractor.compute(stream))
+                    vectors[label] = vector / max(1e-8, float(np.linalg.norm(vector)))
+        except Exception:
+            logger.warning("Не удалось сопоставить голоса между блоками")
+            return segments
+        candidates = sorted(
+            ((float(v @ p), i, j) for i, v in vectors.items() for j, p in self.profiles.items()),
+            reverse=True,
+        )
+        mapping: dict[int, int] = {}
+        for score, i, j in candidates:
+            if score >= 0.42 and i not in mapping and j not in mapping.values():
+                mapping[i] = j
+        for label in labels:
+            if label in mapping:
+                continue
+            available = [j for j in range(1, self.limit + 1) if j not in mapping.values()]
+            if not available:
+                return segments
+            fresh = next((j for j in available if j not in self.profiles), None)
+            best = next(
+                (j for _, i, j in candidates if i == label and j in available), available[0]
+            )
+            mapping[label] = (
+                (fresh or best)
+                if label in vectors
+                else (label if label in available else available[0])
+            )
+        for i, v in vectors.items():
+            idx = mapping[i]
+            avg = self.profiles.get(idx, v) * 2 + v
+            self.profiles[idx] = avg / max(1e-8, float(np.linalg.norm(avg)))
+        self.count = max([self.count, *mapping.values()])
+        return [
+            dataclasses.replace(seg, speaker=mapping.get(seg.speaker, seg.speaker))
+            if seg.speaker
+            else seg
+            for seg in segments
+        ]

@@ -174,6 +174,7 @@ class Transcriber:
         control: Control,
         *,
         channel: int | None = None,
+        channels: int = 2,
     ) -> list[Segment]:
         result = []
         control.check()
@@ -184,7 +185,7 @@ class Transcriber:
             fraction = min(1.0, seg.end / max(duration, 0.001))
             if channel is not None:
                 seg = dataclasses.replace(seg, speaker=channel)
-                fraction = (channel - 1 + fraction) / 2
+                fraction = (channel - 1 + fraction) / channels
             result.append(seg)
             report(0.02 + 0.96 * fraction)
         return result
@@ -253,6 +254,12 @@ class Transcriber:
             note = "Для части текста говорящий не определен. Проверьте эти фрагменты."
         if requested and requested != dia.num_speakers:
             note = f"Запрошено говорящих: {requested}. Найдено: {dia.num_speakers}."
+        ends: dict[int, float] = {}
+        for turn in sorted(dia.turns, key=lambda t: t.start):
+            if any(k != turn.speaker and end - turn.start >= 0.2 for k, end in ends.items()):
+                note = ((note or "") + " Обнаружены возможные наложения голосов.").strip()
+                break
+            ends[turn.speaker] = max(ends.get(turn.speaker, 0), turn.end)
         return assigned, dia.num_speakers, note
 
     def _process_block(
@@ -271,7 +278,7 @@ class Transcriber:
         if channel_mode:
             # Never mix caller and callee before recognition.
             segments = []
-            for channel in (1, 2):
+            for channel in range(1, samples.shape[1] + 1):
                 segments.extend(
                     self._recognize(
                         np.ascontiguousarray(samples[:, channel - 1]),
@@ -280,9 +287,10 @@ class Transcriber:
                         report,
                         control,
                         channel=channel,
+                        channels=samples.shape[1],
                     )
                 )
-            count = 2
+            count = samples.shape[1]
         else:
             wave = samples.reshape(-1) if samples.shape[1] == 1 else samples.mean(axis=1)
             del samples
@@ -323,6 +331,8 @@ class Transcriber:
             raise ValueError(f"Неизвестный детектор речи: {vad_id}")
         use_times = settings.timestamps if timestamps is None else timestamps
         use_speakers = settings.speakers if speakers is None else speakers
+        separate = bool(sound and sound.channel == "separate")
+        use_speakers = use_speakers or separate
         requested = settings.num_speakers if num_speakers is None else num_speakers
         if requested is not None and (
             isinstance(requested, bool)
@@ -360,6 +370,7 @@ class Transcriber:
             else None
         )
         total = 0
+        voices = diarize.Voices(settings, requested)
         channel_mode = False
         count = None
         notes: list[str] = []
@@ -381,7 +392,7 @@ class Transcriber:
                 offset = total / rate
                 span = len(samples) / rate
                 if total == 0:
-                    channel_mode = bool(
+                    channel_mode = separate or bool(
                         use_speakers
                         and requested in (None, 2)
                         and settings.channel_split
@@ -422,6 +433,14 @@ class Transcriber:
                         journal.write(total, checksum, block)
                 else:
                     control.reused += 1
+                if (
+                    block.count
+                    and not channel_mode
+                    and requested != 1
+                    and (total or estimate > span or span >= settings.chunk_seconds - 3)
+                ):
+                    block.segments = voices.match(samples, block.segments)
+                    block.count = max(block.count, voices.count)
                 if block.count:
                     count = max(count or 0, block.count)
                 if block.note and block.note not in notes:
@@ -450,7 +469,9 @@ class Transcriber:
         duration = total / rate
         if control.blocks > 1:
             if use_speakers and not channel_mode and requested != 1:
-                notes.append("Номера говорящих могут меняться между блоками длинной записи.")
+                notes.append(
+                    "Метки голосов между блоками приблизительны. Проверьте их перед экспортом."
+                )
             merged = np.zeros(1024)
             for offset, span, values in peak_parts:
                 indices = (

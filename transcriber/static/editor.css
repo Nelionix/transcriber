@@ -92,3 +92,11 @@ details + details { border-top: var(--line) solid var(--stroke); }
 #monitor { padding: var(--s4); overflow-wrap: anywhere; }
 #level { display: block; width: 100%; }
 #live-text { max-height: 12rem; overflow: auto; margin-block: var(--s2); }
+#timeline { display:block; width:100%; cursor:pointer; }
+[data-voice] { border-inline-start:4px solid #9a56c0; padding-inline-start:.5rem; }
+[data-voice="1"] { border-color:#5381db; }
+[data-voice="2"] { border-color:#159b86; }
+[data-voice="3"] { border-color:#d67535; }
+[data-voice="4"] { border-color:#d45782; }
+[data-voice="5"] { border-color:#728a36; }
+#talk-list button, #merge-voices select { max-width:100%; overflow-wrap:anywhere; }

@@ -234,6 +234,10 @@ def stream(
             inputs = int(track.get("channels") or 1)
             channels = 2 if inputs == 2 and sound.channel == "both" else 1
             effects = []
+            if sound.channel == "separate":
+                if not 1 <= inputs <= 8:
+                    raise AudioDecodeError("Раздельно поддерживается до 8 каналов")
+                channels = inputs
             if sound.channel in ("left", "right"):
                 index = int(sound.channel == "right")
                 if index >= inputs:
@@ -267,8 +271,7 @@ def stream(
                 f"0:a:{sound.track - 1}",
                 *(["-t", "15"] if preview else []),
                 *(["-filter_threads", "1", "-af", ",".join(effects)] if effects else []),
-                "-ac",
-                str(channels),
+                *([] if sound.channel == "separate" else ["-ac", str(channels)]),
                 "-ar",
                 "16000",
                 "-f",
@@ -312,6 +315,8 @@ def _analyze(
 
 
 def _wav(data: np.ndarray) -> str:
+    if data.shape[1] > 2:
+        data = data.mean(axis=1, keepdims=True)
     out = io.BytesIO()
     with wave.open(out, "wb") as wav:
         wav.setnchannels(data.shape[1])

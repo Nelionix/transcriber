@@ -110,7 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
             "--profile", choices=PROFILES, default="original", help="Профиль обработки звука"
         )
         command.add_argument(
-            "--channel", choices=CHANNELS, default="both", help="Оба канала, левый, правый или моно"
+            "--channel",
+            choices=CHANNELS,
+            default="both",
+            help="Каналы как в записи, левый, правый, моно или раздельно",
         )
         command.add_argument(
             "--track", type=_positive_int, default=1, help="Номер звуковой дорожки с единицы"

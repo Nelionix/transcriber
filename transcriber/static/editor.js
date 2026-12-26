@@ -120,6 +120,7 @@ function renderLines() {
     const name = speakerName(p);
     if (name) {
       const label = document.createElement("strong");
+      label.dataset.voice = String(p.speaker % 6);
       label.textContent = name;
       body.append(label);
     }
@@ -152,6 +153,7 @@ function renderLines() {
     container.append(line);
   }
   if (!doc.paragraphs.length) container.textContent = doc.text;
+  renderConversation(doc);
   syncStudio();
   highlight();
 }

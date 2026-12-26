@@ -20,6 +20,7 @@
   <script defer src="/static/assistant.js"></script>
   <script defer src="/static/text.js"></script>
   <script defer src="/static/studio.js"></script>
+  <script defer src="/static/speakers.js"></script>
 </head>
 <body data-state="idle">
   <header>
@@ -104,7 +105,7 @@
               </select></label>
               <label>Каналы <select id="channel">
                 <option value="both">Как в записи</option><option value="mix">Свести в моно</option>
-                <option value="left">Левый</option><option value="right">Правый</option>
+                <option value="separate">Раздельно, до 8 каналов</option><option value="left">Левый</option><option value="right">Правый</option>
               </select></label>
               <label>Дорожка <select id="track"><option value="1">Первая</option></select></label>
             </div>
@@ -292,6 +293,18 @@
           <button id="correct-issue">Править</button>
         </span>
         <div id="extensions">
+          <details id="conversation" hidden>
+            <summary>Участники и ход разговора</summary>
+            <p id="talk-stats"></p>
+            <canvas id="timeline" width="1000" aria-label="Речь участников во времени"></canvas>
+            <div class="tools" id="talk-list"></div>
+            <div class="tools" id="merge-voices">
+              <select id="voice-from" aria-label="Перенести реплики"></select> в
+              <select id="voice-to" aria-label="К участнику"></select>
+              <button id="join-voices">Объединить участников</button>
+            </div>
+            <small>Оценка по интервалам реплик. Пересечение не всегда означает перебивание.</small>
+          </details>
           <details id="proof">
             <summary>Корректура <span id="issues"></span></summary>
             <div class="tools">
