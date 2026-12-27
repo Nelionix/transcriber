@@ -20,7 +20,7 @@ for (const op of ["load","unload","memory"]) ui["llm-"+op].onclick = async () =>
   } catch(error) { panel.textContent = error.message; }
 };
 
-ui.sources.onclick = async () => {
+ui["select-sources"].onclick = async () => {
   const run = ++researchRun;
   ui.citations.replaceChildren();
   ui["source-list"].replaceChildren();
@@ -41,7 +41,7 @@ ui.sources.onclick = async () => {
   } catch { researchStatus.textContent = "Откройте библиотеку и повторите выбор."; }
 };
 ui["every-source"].onclick = async () => {
-  if (!ui["source-list"].childElementCount) await ui.sources.onclick();
+  if (!ui["source-list"].childElementCount) await ui["select-sources"].onclick();
   ui["source-list"].querySelectorAll("input").forEach(el=>{el.checked=true;});
 };
 

@@ -182,5 +182,35 @@
         "531ead751cc5929eb9dc5876de762c6a428139218ccd13f6eb8e2cc5be362a5e"
       ]
     }
+  },
+  "silero-vad": {
+    "source": "https://huggingface.co/istupakov/silero-vad-onnx",
+    "revision": "4eb445749f1adca3812a6a971e870c7d344d733d",
+    "directory": "vad-silero",
+    "files": {
+      "config.json": [
+        30,
+        "1094039d370c82889582ba739a3d1caac5754c8b3a17a66a534200c9f72086e2"
+      ],
+      "silero_vad.onnx": [
+        2204103,
+        "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+      ]
+    }
+  },
+  "gigaam-vad": {
+    "source": "https://huggingface.co/istupakov/gigaam-vad-onnx",
+    "revision": "17f30d12288ec3d3ab8daa698b8d79d6b5eabfbb",
+    "directory": "vad-gigaam",
+    "files": {
+      "config.json": [
+        35,
+        "17f2835760d23bff68edfc014c3053683417f9c98749f8262173a9d019017154"
+      ],
+      "vad.onnx": [
+        8052755,
+        "d1f2e2626681d7556b4668ef28e8c5b849c845c0be8e792fdf51d2f78d397e0e"
+      ]
+    }
   }
 }

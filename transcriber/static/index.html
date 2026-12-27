@@ -10,7 +10,10 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/editor.css">
   <script defer src="/static/app.js"></script>
+  <script defer src="/static/models.js"></script>
   <script defer src="/static/live.js"></script>
+  <script defer src="/static/tape.js"></script>
+  <script defer src="/static/relief.js"></script>
   <script defer src="/static/sound.js"></script>
   <script defer src="/static/editor.js"></script>
   <script defer src="/static/library.js"></script>
@@ -28,12 +31,12 @@
     <div class="wrap bar">
       <div class="brand"><svg aria-hidden="true" viewBox="0 0 36 36"><path d="M4 16v6m7-12v17m7-23v28m7-20v12m7-9v5"/></svg>Transcriber</div>
       <nav aria-label="Разделы">
-        <button data-view="studio" aria-current="page"><svg aria-hidden="true"><use href="/static/icons.svg#wave"/></svg> Расшифровка</button>
-        <button data-view="models"><svg aria-hidden="true"><use href="/static/icons.svg#layers"/></svg> Модели</button>
-        <button data-view="history"><svg aria-hidden="true"><use href="/static/icons.svg#clock"/></svg> Библиотека</button>
+        <button data-view="studio" aria-current="page">Расшифровка</button>
+        <button data-view="models">Модели</button>
+        <button data-view="history">Библиотека</button>
       </nav>
       <div class="utilities">
-        <span class="health"><svg aria-hidden="true"><use href="/static/icons.svg#ok"/></svg><span id="model-status" role="status">Подключение…</span></span>
+        <span class="health"><span id="model-status" role="status">Подключение…</span></span>
         <button class="icon" id="theme" aria-label="Сменить тему"><svg aria-hidden="true"><use href="/static/icons.svg#moon"/></svg> <svg aria-hidden="true"><use href="/static/icons.svg#sun"/></svg></button>
       </div>
     </div>
@@ -48,18 +51,39 @@
     <section id="studio" class="view">
       <div class="heading">
         <h1 tabindex="-1">Новая расшифровка</h1>
-        <p class="privacy"><svg aria-hidden="true"><use href="/static/icons.svg#lock"/></svg> <span id="location">Обработка на сервере</span></p>
+        <p class="privacy"><span id="location">Обработка на сервере</span></p>
       </div>
       <div class="workspace">
         <div class="input-panel">
           <div id="dropzone">
             <input id="file-input" type="file" multiple accept="audio/*,video/*" hidden>
-            <div class="art" aria-hidden="true">
-              <svg id="waveform" viewBox="0 0 540 120"></svg>
-              <span class="upload-mark"><svg aria-hidden="true"><use href="/static/icons.svg#upload"/></svg></span>
+            <div id="tape">
+              <div id="counter">0:00:00</div>
+              <svg class="reels" aria-hidden="true" viewBox="0 0 344 172">
+                <defs>
+                  <g id="reel">
+                    <circle r="81" stroke-width="3.6"/>
+                    <circle r="5" stroke="none" fill="currentColor"/>
+                    <path d="M23 0H63M-11.5 20L-31.5 54.56M-11.5 -20L-31.5 -54.56" stroke-width="7.5"/>
+                  </g>
+                </defs>
+                <g transform="translate(85 86)"><use href="#reel" id="supply"/></g>
+                <g transform="translate(259 86)"><use href="#reel" id="takeup"/></g>
+              </svg>
+              <div class="scale">
+                <input type="range" min="0" max="1" value="0" step="0.05" id="scrub" aria-label="Позиция в записи" disabled>
+              </div>
+              <div class="transport">
+                <button id="mic-key" aria-label="Начать запись"><svg aria-hidden="true" viewBox="0 0 28 28"><circle cx="14" cy="14" r="14"/></svg></button>
+                <button id="stop-key" aria-label="Остановить"><svg aria-hidden="true" viewBox="0 0 28 28"><rect x="4" y="4" width="20" height="20" rx="2"/></svg></button>
+                <button id="play-key" aria-label="Воспроизвести"><svg aria-hidden="true" viewBox="0 0 28 28"><path id="play-shape" d="M7 2L26 14L7 26Z"/></svg></button>
+                <button id="open-key" aria-label="Открыть файл"><svg aria-hidden="true" viewBox="0 0 28 28"><path d="M2 5h9l3 3h12v15H2z"/></svg></button>
+                <button id="mark-key" aria-label="Поставить метку"><svg aria-hidden="true" viewBox="0 0 28 28"><path d="M6 3H22V25L14 20L6 25z"/></svg></button>
+              </div>
+              <button id="goto-mark" hidden></button>
             </div>
             <div id="empty">
-              <h2>Перетащите файл сюда</h2>
+              <h2>Перетащите аудио или видео</h2>
               <p>MP3, WAV, M4A, OGG, FLAC, MP4 <span id="limit"></span></p>
             </div>
             <div id="preview" hidden>
@@ -68,18 +92,18 @@
               <div id="player-slot"><audio id="preview-audio" controls aria-label="Исходная запись"></audio></div>
             </div>
             <div class="actions" id="sources">
-              <button id="pick-btn" class="primary"><svg aria-hidden="true"><use href="/static/icons.svg#folder"/></svg> <span>Выбрать файл</span></button>
-              <button id="record-btn"><svg aria-hidden="true"><use href="/static/icons.svg#mic"/></svg> Записать с микрофона</button>
+              <button id="pick-btn" class="primary"><span>Выбрать файл</span></button>
+              <button id="record-btn">Записать</button>
             </div>
             <div id="record-block" hidden>
               <p id="record-timer">00:00</p>
-              <button id="stop-btn"><svg aria-hidden="true"><use href="/static/icons.svg#mic"/></svg> Остановить запись</button>
+              <button id="stop-btn"><span aria-hidden="true"></span> Остановить запись</button>
             </div>
           </div>
           <details id="capture" class="drawer">
             <summary>Запись и живой текст</summary>
             <div class="tools">
-              <select id="device" aria-label="Источник звука"><option value="">Микрофон по умолчанию</option></select>
+              <label>Источник <select id="device" aria-label="Источник звука"><option value="">Микрофон по умолчанию</option></select></label>
               <button id="devices">Найти устройства</button>
               <label><input id="streaming" type="checkbox"> Распознавать во время записи</label>
               <label>Фрагмент <select id="delay"><option>3</option><option selected>6</option><option>12</option></select> с</label>
@@ -88,7 +112,7 @@
               <label><input type="checkbox" id="safety-copy"> Копия звука в браузере без шифрования</label>
               <button id="retrieve">Восстановить запись</button><button id="clear-audio">Удалить копию</button>
             </div>
-            <p class="hint" id="mic-hint">Нажмите кнопку записи выше. Для захвата вкладки разрешите передачу звука.</p>
+            <p class="hint" id="mic-hint">Для записи вкладки разрешите передачу звука.</p>
           </details>
           <div id="monitor" hidden>
             <meter min="0" max="1" id="level" aria-label="Уровень звука"></meter>
@@ -145,17 +169,18 @@
             <button id="cancel" disabled>Отменить обработку</button>
           </div>
         </div>
-        <section class="panel settings">
-          <h2><svg aria-hidden="true"><use href="/static/icons.svg#sliders"/></svg> Настройки</h2>
+        <section class="settings">
+          <h2>Настройки</h2>
           <div class="field">
             <span id="model-caption">Модель распознавания</span>
             <button id="model-select" aria-labelledby="model-caption model-name precision">
-              <svg aria-hidden="true"><use href="/static/icons.svg#layers"/></svg> <span id="model-name">Выбрать модель</span> <span id="precision"></span> <svg aria-hidden="true"><use href="/static/icons.svg#right"/></svg>
+              <span id="model-name">Выбрать модель</span> <span id="precision"></span> <svg aria-hidden="true"><use href="/static/icons.svg#right"/></svg>
             </button>
           </div>
           <div class="row"><label for="vad-select">Детектор речи</label><select id="vad-select"></select></div>
           <div class="options">
             <label>Разделять говорящих <input type="checkbox" role="switch" id="speakers"></label>
+            <button id="add-speakers" class="text-action" hidden>Установить разделение голосов</button>
             <div class="row" id="count-row">
               <label for="num-speakers">Число говорящих</label>
               <select id="num-speakers"><option value="auto">Авто</option></select>
@@ -164,8 +189,9 @@
             <label>Восстановление после сбоя <input type="checkbox" role="switch" id="resume"></label>
             <p class="hint" id="resume-note" hidden>Текст готовых блоков сохраняется на сервере до успешного завершения. Для продолжения выберите тот же файл с теми же настройками.</p>
             <label>Сохранить .md на сервере <input type="checkbox" role="switch" id="save" checked></label>
+            <label>Фон «Рельеф» <input type="checkbox" role="switch" id="relief-enabled" checked autocomplete="off"></label>
           </div>
-          <button id="transcribe-btn" class="primary" disabled><svg aria-hidden="true"><use href="/static/icons.svg#wave"/></svg> Расшифровать</button>
+          <button id="transcribe-btn" class="primary" disabled>Расшифровать</button>
         </section>
       </div>
     </section>
@@ -177,15 +203,25 @@
           <button data-version="v3" aria-pressed="false">GigaAM v3</button>
         </div>
       </div>
-      <div class="panel library">
-        <div class="model-row column-head" aria-hidden="true">
-          <span>Модель</span><span>Точность</span><span>Размер</span><span></span>
-        </div>
-        <div id="model-list"></div>
-      </div>
-      <div class="sources">
-        <p>Сборки ONNX для onnx-asr от <a id="weights-link" target="_blank" rel="noopener">istupakov</a> · Проверка SHA‑256</p>
-        <p>FP32 сохраняет полную точность. INT8 занимает меньше всего места.</p>
+      <div class="workspace catalog">
+        <section aria-label="Распознавание">
+          <div id="model-list" role="radiogroup" aria-label="Модель распознавания"></div>
+          <p class="source-note">ONNX от <a id="weights-link" target="_blank" rel="noopener">istupakov</a> на Hugging Face. Файлы проверяются по SHA-256.</p>
+        </section>
+        <section class="settings" id="install" hidden>
+          <h2 id="choice-title"></h2>
+          <div id="weight-options" role="radiogroup" aria-label="Точность весов"></div>
+          <div id="dependencies">
+            <label id="speaker-option"><input id="get-speakers" type="checkbox"> Разделение голосов <span>34 МБ</span></label>
+            <label id="vad-option"><input id="get-vad" type="checkbox"> <span id="extra-name"></span> <span id="extra-size"></span></label>
+            <p class="hint" id="required-vad"></p>
+          </div>
+          <div class="install-controls">
+            <p id="choice-state" role="status"></p>
+            <button id="install-btn" class="primary" disabled>Скачать</button>
+          </div>
+          <button id="repair" class="text-action" hidden>Проверить и докачать файлы</button>
+        </section>
       </div>
     </section>
     <section id="recent" class="view" hidden>
@@ -198,7 +234,7 @@
           <summary>Защита библиотеки и резервная копия</summary>
           <p class="hint">Пароль защищает библиотеку этого браузера. Файлы на сервере и историю вкладки очистите отдельно. Без пароля восстановить архив нельзя.</p>
           <div class="tools">
-            <input id="master" type="password" autocomplete="off" placeholder="Пароль от 12 символов" aria-label="Пароль библиотеки">
+            <label>Пароль библиотеки <input id="master" type="password" autocomplete="off" placeholder="От 12 символов" aria-label="Пароль библиотеки"></label>
             <button id="unlock">Защитить или открыть</button>
             <button id="lock">Заблокировать</button>
             <label>Блокировка <select id="idle-lock"><option value="5">5 мин</option><option selected value="15">15 мин</option><option value="60">1 час</option></select></label>
@@ -214,7 +250,7 @@
           <p class="hint" id="vault-info" role="status"></p>
         </details>
         <div class="tools">
-          <input type="search" id="search" placeholder="Поиск по названию и тексту" aria-label="Поиск по библиотеке">
+          <label class="search-field">Поиск <input type="search" id="search" placeholder="Название или текст" aria-label="Поиск по библиотеке"></label>
           <label><input id="favorites" type="checkbox"> Только избранное</label>
         </div>
         <div id="library"></div>
@@ -225,7 +261,7 @@
         <button id="forget">Очистить список</button>
       </div>
       <div class="panel" id="history"></div>
-      <p class="caption">Доступны до 20 последних результатов до перезапуска сервера. Очистка списка сохраняет файлы на диске.</p>
+      <p class="caption">После перезапуска сервера история исчезнет. Очистка списка сохранит файлы на диске.</p>
     </section>
     <section id="result" class="view" hidden>
       <div class="heading">
@@ -388,7 +424,7 @@
             <details id="research">
               <summary>Поиск и сравнение записей</summary>
               <p class="hint">Выберите документы. Для поиска по смыслу текст выбранных записей поступит в API векторизации на том же сервере. Слова ищутся прямо в браузере.</p>
-              <div class="tools"><button id="sources">Выбрать записи</button><button id="every-source">Выбрать все</button></div>
+              <div class="tools"><button id="select-sources">Выбрать записи</button><button id="every-source">Выбрать все</button></div>
               <div id="source-list"></div>
               <div class="tools">
                 <input id="embedder" list="llms" placeholder="Модель векторизации" aria-label="Модель векторизации">
@@ -461,5 +497,6 @@
     <p id="status" role="status"></p>
     <p id="error" hidden role="alert"></p>
   </main>
+  <div id="relief" aria-hidden="true"><canvas id="relief-canvas"></canvas></div>
 </body>
 </html>

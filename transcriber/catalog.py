@@ -22,14 +22,14 @@ _LAST = "last-model.json"
 _TYPES = {
     "e2e-rnnt": (
         "E2E RNN-T",
-        "Учитывает контекст фразы, расставляет знаки препинания и заглавные буквы.",
+        "Учитывает контекст фразы. С пунктуацией и заглавными буквами.",
     ),
     "e2e-ctc": ("E2E CTC", "Текст с пунктуацией и заглавными буквами за один проход."),
     "rnnt": (
         "RNN-T",
-        "Учитывает контекст фразы. Выдаёт текст без пунктуации для дальнейшей обработки.",
+        "Учитывает контекст фразы. Без пунктуации.",
     ),
-    "ctc": ("CTC", "Распознаёт слова за один проход без пунктуации и оформления."),
+    "ctc": ("CTC", "За один проход, без пунктуации."),
 }
 
 
@@ -128,13 +128,51 @@ def _has_size(path: Path, size: int) -> bool:
         return False
 
 
+def downloads_disabled() -> bool:
+    return any(
+        os.environ.get(flag, "").upper() in {"1", "TRUE", "YES", "ON"}
+        for flag in ("HF_HUB_OFFLINE", "TRANSCRIBER_OFFLINE")
+    )
+
+
 def ensure_weights(settings: Settings, progress: Progress | None = None) -> Path:
     """Проверить и при необходимости восстановить файлы до передачи в ONNX Runtime."""
     model = selected(settings.model, settings.precision)
     files = model.files(settings.precision)
     release = _RELEASES[model.version]
     folder = settings.models_dir / f"{model.id}-{settings.precision}"
-    folder.mkdir(parents=True, exist_ok=True)
+    return _files(folder, files, release, settings.offline, progress)
+
+
+def detector_dir(settings: Settings, vad: str) -> Path:
+    return settings.models_dir / str(_RELEASES[vad]["directory"])
+
+
+def detector_size(vad: str) -> int:
+    return sum(int(size) for size, _ in _RELEASES[vad]["files"].values())
+
+
+def detector_ready(settings: Settings, vad: str) -> bool:
+    folder = detector_dir(settings, vad)
+    return all(
+        _has_size(folder / name, size) for name, (size, _) in _RELEASES[vad]["files"].items()
+    )
+
+
+def ensure_detector(settings: Settings, vad: str, progress: Progress | None = None) -> Path:
+    release = _RELEASES[vad]
+    return _files(
+        detector_dir(settings, vad), release["files"], release, settings.offline, progress
+    )
+
+
+def _files(
+    folder: Path,
+    files: dict[str, tuple[int, str]],
+    release: dict[str, Any],
+    offline: bool,
+    progress: Progress | None,
+) -> Path:
     total = sum(size for size, _ in files.values())
     done = 0
     for name, (size, digest) in files.items():
@@ -144,11 +182,14 @@ def ensure_weights(settings: Settings, progress: Progress | None = None) -> Path
                 if hashlib.file_digest(current, "sha256").hexdigest() == digest:
                     done += size
                     continue
-        if os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "TRUE", "YES", "ON"}:
-            raise ValueError(f"Файл {name} отсутствует или повреждён. Включите доступ к сети.")
+        if offline or downloads_disabled():
+            raise ValueError(
+                f"Проверьте {name}. Скачайте модель в каталоге или через models download."
+            )
         url = f"{release['source']}/resolve/{release['revision']}/{name}"
         if progress:
             progress(done, total)
+        folder.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=folder) as temp:
             path = Path(temp) / name
             check = hashlib.sha256()

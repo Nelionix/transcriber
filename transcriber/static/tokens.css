@@ -14,28 +14,36 @@
 }
 :root {
   color-scheme: light;
-  --canvas: #f6f7fb;
-  --surface: #ffffff;
-  --ink: #191b2e;
-  --secondary: #596077;
-  --stroke: #dfe1ea;
-  --control: #83899e;
-  --subtle: #eff0f6;
-  --accent: #6042d9;
-  --on-accent: #ffffff;
-  --hover: #5030c5;
-  --tint: #eeebff;
-  --drop: #fcfbff;
-  --dash: #b7acf2;
-  --wave: #9077ed;
-  --ok: #137350;
-  --error: #b52e41;
-  --error-bg: #fff0ef;
-  --inactive: #dfdff0;
-  --on-inactive: #60617b;
+  --canvas: #f7f6f2;
+  --surface: #fffefa;
+  --ink: #20201e;
+  --secondary: #62625d;
+  --stroke: #d3d2cb;
+  --control: #84847e;
+  --subtle: #eeede7;
+  --accent: #242421;
+  --on-accent: #fffefa;
+  --hover: #40403e;
+  --tint: #e6e5df;
+  --drop: #fcfbf7;
+  --dash: #aba9a1;
+  --wave: #797974;
+  --ok: #44443e;
+  --error: #a52924;
+  --error-bg: #fcece9;
+  --inactive: #dfded7;
+  --on-inactive: #676761;
+  --tape: #af1726;
+  --stop: #ab2c26;
+  --on-stop: #fff;
+  --sidebar: #222220;
+  --side-ink: #faf9f4;
+  --side-muted: #bbbcb7;
+  --side-active: #3a3a37;
+  --mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   /* Типографика. Заголовок страницы, раздел, элемент, текст, подпись. */
   --font: Manrope, system-ui, sans-serif;
-  --title: clamp(1.625rem, 3.2vw, 2.25rem);
+  --title: clamp(1.75rem, 3.2vw, 2.5rem);
   --section: 1.25rem;
   --item: 1.0625rem;
   --body: .9375rem;
@@ -43,7 +51,7 @@
   --label: .8125rem;
   --regular: 500;
   --medium: 600;
-  --strong: 700;
+  --strong: 650;
   /* Шаг 4, контрольные размеры и радиусы. */
   --s1: .25rem;
   --s2: .5rem;
@@ -60,36 +68,44 @@
   --target: 2.75rem;
   --line: 1px;
   --focus: 2px;
-  --radius-sm: .5rem;
-  --radius: .6875rem;
-  --radius-lg: 1.25rem;
+  --radius-sm: .375rem;
+  --radius: .375rem;
+  --radius-lg: .5rem;
   --round: 50%;
-  --max-width: 70rem;
+  --max-width: 68rem;
+  --nav-width: 14rem;
   --gutter: clamp(1rem, 4vw, 3rem);
   --panel-pad: clamp(1.25rem, 2.5vw, 2rem);
-  --fast: 140ms;
+  --fast: 150ms;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #12131b;
-  --surface: #1c1e2b;
-  --ink: #f3f3fb;
-  --secondary: #b3b6cd;
-  --stroke: #343749;
-  --control: #6f7590;
-  --subtle: #2a2d40;
-  --accent: #b4a1ff;
-  --on-accent: #201443;
-  --hover: #c4b5ff;
-  --tint: #373058;
-  --drop: #1c1c2d;
-  --dash: #645693;
-  --wave: #9479f7;
-  --ok: #64d9ad;
-  --error: #ffa8ad;
-  --error-bg: #40202c;
-  --inactive: #33334d;
-  --on-inactive: #b5b4ce;
+  --tape: #ff414c;
+  --canvas: #191918;
+  --surface: #21211f;
+  --ink: #f2f1eb;
+  --secondary: #b6b5ae;
+  --stroke: #41413c;
+  --control: #85857e;
+  --subtle: #2a2a27;
+  --accent: #f0efe9;
+  --on-accent: #1c1c19;
+  --hover: #d5d4ce;
+  --tint: #393935;
+  --drop: #1f1f1d;
+  --dash: #686863;
+  --wave: #bcbcb5;
+  --ok: #dfded6;
+  --error: #ffa39c;
+  --error-bg: #492321;
+  --inactive: #343430;
+  --on-inactive: #aaa9a1;
+  --sidebar: #111110;
+  --side-active: #30302d;
+}
+@media (max-width: 36rem) {
+  :root { --canvas: #f9f6ef; }
+  :root[data-theme="dark"] { --canvas: #0e0c0c; }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --fast: 0s; }

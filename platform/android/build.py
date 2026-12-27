@@ -11,7 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-OUT = ROOT / "dist"
+OUT = Path(os.getenv("TRANSCRIBER_BUILD_DIR", ROOT / "dist"))
 SDK = Path(os.environ["ANDROID_HOME"])
 TOOLS = Path(os.getenv("ANDROID_BUILD_TOOLS", SDK / "build-tools/35.0.0"))
 ANDROID = Path(os.getenv("ANDROID_JAR", SDK / "platforms/android-35/android.jar"))

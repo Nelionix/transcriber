@@ -194,6 +194,16 @@ def build_parser() -> argparse.ArgumentParser:
         command = actions.add_parser(action, help=help_text)
         command.add_argument("model", choices=catalog.MODELS)
         _add_precision(command)
+        if action == "download":
+            command.add_argument(
+                "--with-speakers", action="store_true", help="Скачать модели разделения говорящих"
+            )
+            command.add_argument(
+                "--vad",
+                choices=Settings().vad_options,
+                default=Settings().vad,
+                help="Добавить детектор речи к стандартному Silero VAD",
+            )
     return parser
 
 
@@ -390,6 +400,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             if args.action == "download":
                 path = catalog.ensure_weights(settings, _download_progress)
+                catalog.ensure_detector(settings, settings.vad, _download_progress)
+                if args.vad != settings.vad:
+                    catalog.ensure_detector(settings, args.vad, _download_progress)
+                if args.with_speakers:
+                    from . import diarize
+
+                    diarize.ensure_models(settings)
                 print(f"SHA-256 проверен. Модель в {path}")
             else:
                 Engine(settings, progress=_download_progress).warm_up()

@@ -141,7 +141,15 @@ def create_app(
     transfer: dict[str, object] | None = None
     model_error: str | None = None
 
-    def begin_model(target: Settings, *, activate: bool, startup: bool = False) -> bool:
+    def begin_model(
+        target: Settings,
+        *,
+        activate: bool,
+        startup: bool = False,
+        download: bool = False,
+        speakers: bool = False,
+        extra_vad: bool = False,
+    ) -> bool:
         """Один и тот же шлюз для старта, выбора модели и приёма записи."""
         nonlocal transfer, model_error
         if not gate.acquire(blocking=False):
@@ -152,6 +160,10 @@ def create_app(
         model_error = None
         transfer = {"id": target.model, "precision": target.precision, "activate": activate}
 
+        def stage(label: str) -> None:
+            if transfer is not None:
+                transfer.update(stage=label, done=0, total=0)
+
         def report(done: int, total: int) -> None:
             if transfer is not None:
                 transfer.update(done=done, total=total)
@@ -159,9 +171,22 @@ def create_app(
         def prepare() -> None:
             nonlocal settings, engine, transfer, model_error
             try:
-                if not activate:
+                if download or not activate:
+                    stage("Загрузка модели")
                     catalog.ensure_weights(target, report)
-                    return
+                    if not activate and not download:
+                        return
+                    stage("Детектор речи")
+                    for vad in target.vad_options if extra_vad else (target.vad,):
+                        catalog.ensure_detector(target, vad, report)
+                    if speakers:
+                        from . import diarize
+
+                        stage("Разделение говорящих")
+                        diarize.ensure_models(target)
+                    if not activate:
+                        return
+                stage("Проверка модели")
                 candidate = engine if startup else Engine(target, progress=report)
                 assert candidate is not None
                 if startup:
@@ -177,7 +202,7 @@ def create_app(
                 logger.exception("Ошибка подготовки %s (%s)", target.model, target.precision)
                 model_error = (
                     f"Не удалось подготовить {target.model} ({target.precision.upper()}). "
-                    "Проверьте сеть, свободное место и журнал сервера."
+                    "Проверьте файлы модели и свободное место."
                 )
             finally:
                 transfer = None
@@ -189,7 +214,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
         if start_model_loading:
-            begin_model(settings, activate=True, startup=True)
+            entry = catalog.selected(settings.model, settings.precision)
+            if any(
+                v["installed"] and v["precision"] == settings.precision
+                for v in entry.variants(settings.models_dir)
+            ) and catalog.detector_ready(settings, settings.vad):
+                begin_model(settings, activate=True, startup=True)
             logger.info("Сервер запущен на http://%s:%d", settings.host, settings.port)
 
         def unload_idle() -> None:
@@ -304,7 +334,7 @@ def create_app(
         """Состояние сервера: модель, детекторы речи, лимит размера."""
         return {
             "status": "ok",
-            "offline": settings.offline,
+            "offline": settings.offline or settings.private or catalog.downloads_disabled(),
             "private": settings.private,
             "encrypted_resume": bool(settings.recovery_password),
             "retention_s": manager.lifetime,
@@ -324,12 +354,21 @@ def create_app(
             "vad": {
                 "default": settings.vad,
                 "options": [
-                    {"id": vad_id, "label": markdown.vad_label(vad_id)}
+                    {
+                        "id": vad_id,
+                        "label": markdown.vad_label(vad_id),
+                        "installed": catalog.detector_ready(settings, vad_id),
+                        "bytes": catalog.detector_size(vad_id),
+                    }
                     for vad_id in settings.vad_options
                 ],
             },
             "speakers": {
                 "default": settings.speakers,
+                "installed": all(
+                    (settings.diarization_dir / name).is_file()
+                    for name in ("segmentation.onnx", "embedding.onnx")
+                ),
                 "max": settings.max_speakers,
                 "ready": bool(getattr(engine, "diarization_ready", False)),
             },
@@ -354,13 +393,28 @@ def create_app(
         ]
 
     @app.post("/api/models/{model}/{precision}")
-    def prepare_model(model: str, precision: str, activate: bool = True) -> fastapi.Response:
+    def prepare_model(
+        model: str,
+        precision: str,
+        activate: bool = True,
+        download: bool = False,
+        speakers: bool = False,
+        extra_vad: bool = False,
+    ) -> fastapi.Response:
         try:
             catalog.selected(model, precision)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         target = replace(settings, model=model, precision=precision)
-        if not begin_model(target, activate=activate):
+        if (download or not activate) and (
+            settings.offline or settings.private or catalog.downloads_disabled()
+        ):
+            return JSONResponse(
+                {"error": "В офлайн-режиме доступны только установленные модели."}, status_code=403
+            )
+        if not begin_model(
+            target, activate=activate, download=download, speakers=speakers, extra_vad=extra_vad
+        ):
             return JSONResponse({"error": "Дождитесь окончания текущей операции"}, status_code=409)
         return JSONResponse({"id": model, "precision": precision}, status_code=202)
 

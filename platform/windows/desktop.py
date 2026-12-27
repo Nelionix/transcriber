@@ -56,15 +56,7 @@ def start():
     from transcriber.storage import save_document
 
     mode = home / "mode.txt"
-    if not mode.is_file():
-        answer = message(
-            "Где взять модели для распознавания?\n\nДа — скачать с проверкой SHA-256. Первая загрузка требует интернета.\nНет — использовать только локальную папку models.\n\nДля смены режима выберите настройку в трее.",
-            35,
-        )
-        if answer not in (6, 7):
-            return
-        save_document(mode, "offline" if answer == 7 else "online")
-    offline = mode.read_text(encoding="utf-8").strip() == "offline"
+    offline = mode.is_file() and mode.read_text(encoding="utf-8").strip() == "offline"
     privacy.configure(offline, False)
     import uvicorn
     from PIL import Image, ImageDraw
@@ -131,8 +123,8 @@ def start():
         os.startfile(str(home / "models"))
 
     def change():
-        mode.unlink(missing_ok=True)
-        message("При следующем запуске можно будет выбрать режим загрузки моделей.")
+        save_document(mode, "online" if offline else "offline", overwrite=True)
+        message("Перезапустите Transcriber, чтобы применить сетевой режим.")
 
     def update():
         if message("Открыть последний релиз на GitHub в браузере?", 36) == 6:
@@ -169,7 +161,7 @@ def start():
 
     image = Image.new("RGBA", (64, 64))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((1, 1, 62, 62), radius=15, fill="#6042d9")
+    draw.rounded_rectangle((1, 1, 62, 62), radius=15, fill="#242422")
     for x, h in enumerate([8, 15, 22, 12, 6]):
         draw.line((12 + x * 10, 32 - h, 12 + x * 10, 32 + h), fill="white", width=5)
     tray = Icon(
@@ -179,7 +171,12 @@ def start():
         Menu(
             MenuItem("Открыть · Ctrl+Alt+T", show, default=True),
             MenuItem("Модели · Ctrl+Alt+M", models),
-            MenuItem("Сменить режим при запуске", change),
+            MenuItem(
+                "Разрешить скачивание моделей"
+                if offline
+                else "Отключить сеть для моделей",
+                change,
+            ),
             MenuItem("Проверить обновления", update),
             MenuItem("Выход", quit_app),
         ),

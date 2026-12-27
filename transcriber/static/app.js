@@ -27,19 +27,11 @@ const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map(e
 const audio = elements["preview-audio"];
 let version = "v4";
 let models = [];
+let selectedModel = "";
 let health;
 let healthTimer;
 let healthSequence = 0;
 const choices = new Map();
-
-function icon(name) {
-  const svg = document.createElementNS(elements.waveform.namespaceURI, "svg");
-  const use = document.createElementNS(svg.namespaceURI, "use");
-  use.setAttribute("href", "/static/icons.svg#" + name);
-  svg.setAttribute("aria-hidden", "true");
-  svg.append(use);
-  return svg;
-}
 
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
@@ -47,7 +39,8 @@ function setTheme(theme) {
 }
 
 const systemTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-if (!confidential) try { setTheme(localStorage.getItem("transcriber.theme") || systemTheme); }
+if (confidential) setTheme(systemTheme);
+else try { setTheme(localStorage.getItem("transcriber.theme") || systemTheme); }
 catch { setTheme(systemTheme); }
 elements.theme.onclick = () => {
   const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -55,19 +48,7 @@ elements.theme.onclick = () => {
   if (!confidential) try { localStorage.setItem("transcriber.theme", theme); } catch { /* Необязательно. */ }
 };
 if (["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)) {
-  elements.location.textContent = "Обработка на этом компьютере";
-}
-
-// Декоративная волна только в пустой области, не имитирует сигнал записи.
-for (let i = -38; i <= 38; i++) {
-  if (Math.abs(i) < 8) continue;
-  const x = 270 + i * 7;
-  const t = (38 - Math.abs(i)) / 30;
-  const amplitude = 2 + (9 + 41 * Math.sin(i * 3.9) ** 2) * Math.sin(t * 3.08) ** 1.6;
-  const bar = document.createElementNS(elements.waveform.namespaceURI, "path");
-  bar.setAttribute("d", "M" + x + " " + (60 - amplitude) + "v" + (2 * amplitude));
-  bar.setAttribute("opacity", .22 + .76 * t);
-  elements.waveform.append(bar);
+  elements.location.textContent = "На этом компьютере";
 }
 
 function showView(view) {
@@ -94,9 +75,16 @@ for (const tab of document.querySelectorAll("nav button")) {
   };
 }
 elements["model-select"].onclick = () => {
-  version = health?.model.id.split("-")[1] || version;
-  if (health) choices.set(health.model.id, health.model.precision);
+  if (health?.ready) {
+    version = health.model.id.split("-")[1];
+    selectedModel = health.model.id;
+    choices.set(selectedModel,health.model.precision);
+  }
   showView("models");
+};
+elements["add-speakers"].onclick = () => {
+  elements["get-speakers"].checked = true;
+  elements["model-select"].click();
 };
 elements.new.onclick = () => {
   if (!canLeave()) return;
@@ -117,6 +105,8 @@ function updateControls(name) {
   const busy = isBusy(name);
   for (const id of ["pick-btn", "record-btn", "speakers", "vad-select", "timestamps", "save", "resume",
     "model-select"]) elements[id].disabled = busy;
+  elements["add-speakers"].disabled = busy;
+  if (health && !health.speakers.ready) elements.speakers.disabled = true;
   elements.forget.disabled = busy || !recentJobs().length;
   document.querySelectorAll("nav button").forEach(button => { button.disabled = busy; });
   elements["transcribe-btn"].disabled = busy || elements.analyze.disabled || !state.file || !state.modelReady;
@@ -129,7 +119,6 @@ function updateControls(name) {
   elements.benchmark.hidden = !state.file || busy || name === "done";
   elements["pick-btn"].querySelector("span").textContent = state.file ? "Заменить файл" : "Выбрать файл";
   elements.sources.hidden = ["permission", "recording", "processing"].includes(name);
-  document.querySelector(".art").hidden = !!state.file || name === "recording";
   elements.pause.disabled = name !== "processing" || !state.jobId || state.cancelling;
   elements.cancel.disabled = name !== "processing" || !state.jobId || state.cancelling;
   updateSpeakersControls();
@@ -367,13 +356,14 @@ function startRecording() {
       setFile(new File([blob], name, { type: blob.type }));
     };
     state.recorder.start(1000);
+    state.recordStart = performance.now();
     state.recordSeconds = 0;
     elements["record-timer"].textContent = "00:00";
     elements.preview.hidden = true;
     hideError();
     setState("recording");
     state.recordTimer = setInterval(() => {
-      state.recordSeconds += 1;
+      state.recordSeconds = Math.floor((performance.now()-state.recordStart)/1000);
       elements["record-timer"].textContent = formatSeconds(state.recordSeconds);
     }, 1000);
   }).catch(() => {
@@ -443,34 +433,52 @@ function applyHealth(data) {
       elements["num-speakers"].add(new Option(String(count), String(count)));
     }
     if(data.encrypted_resume) elements["resume-note"].textContent="Контрольные точки защищены паролем сервера.";
-    elements.speakers.checked = data.speakers.default;
+    elements.speakers.checked = data.speakers.default && data.speakers.ready;
     state.maxBytes = data.max_upload_bytes;
     elements.limit.textContent = "до " + state.maxBytes / 1024 ** 2 + " МиБ";
   }
   const {model, transfer} = data;
+  if (!previous && data.ready) {
+    selectedModel = model.id;
+    version = selectedModel.split("-")[1];
+  }
+  if (!previous && !data.ready && !data.loading && !state.file && !state.result && !elements.studio.hidden) showView("models");
+  if (data.speakers.ready && !previous?.speakers.ready) elements.speakers.checked = data.speakers.default;
+  if (!data.speakers.ready) elements.speakers.checked = false;
+  elements["add-speakers"].hidden = data.speakers.ready || data.offline || data.loading;
+  for (const option of elements["vad-select"].options) {
+    const item = data.vad.options.find(v => v.id === option.value);
+    option.disabled = !item?.installed;
+  }
+  if (elements["vad-select"].selectedOptions[0]?.disabled) elements["vad-select"].value = data.vad.default;
   state.modelReady = data.ready && !data.loading && !data.busy;
   const status = elements["model-status"];
   status.parentElement.classList.toggle("ready", state.modelReady);
   const label = data.loading ? "Подготовка…" : !data.ready ? "Нет модели"
-    : data.busy ? "Сервер занят" : data.standby ? "Выгружена до запуска" : "Готова · "+(data.device || "cpu").toUpperCase();
+    : data.busy ? "Сервер занят" : data.standby ? "В режиме ожидания" : "Модель готова";
   if (status.textContent !== label) status.textContent = label;
-  elements["model-name"].textContent = model.label.split(" (")[0];
-  elements.precision.textContent = model.precision.toUpperCase();
+  elements["model-name"].textContent = data.ready ? model.label.split(" (")[0] : "Выбрать модель";
+  elements.precision.textContent = data.ready ? model.precision.toUpperCase() : "";
   elements.transfer.hidden = !transfer;
   if (transfer) {
     const bar = elements["transfer-progress"];
     const downloading = transfer.total && transfer.done < transfer.total;
-    let message = (downloading ? "Загрузка " : "Проверка и подготовка ") + transfer.id
-      + " · " + transfer.precision.toUpperCase();
+    let message = (transfer.stage || "Подготовка") + "  " + transfer.id + " " + transfer.precision.toUpperCase();
     if (downloading) {
       bar.max = transfer.total;
       bar.value = transfer.done;
-      message += " · " + fileSize(transfer.done) + " из " + fileSize(transfer.total);
+      message += "  " + fileSize(transfer.done) + " из " + fileSize(transfer.total);
     } else bar.removeAttribute("value");
     elements["transfer-text"].textContent = message;
   }
-  modelError(data.model_error || (data.ready && data.speakers.default && !data.speakers.ready
-    ? "Разделение говорящих недоступно. Проверьте журнал сервера." : ""));
+  modelError(data.model_error);
+  if (!data.busy && previous?.loading && data.ready && !data.model_error) {
+    version = model.id.split("-")[1];
+    selectedModel = model.id;
+    choices.set(model.id,model.precision);
+    if (!elements.models.hidden && previous.transfer?.activate && previous.transfer.id===model.id &&
+        previous.transfer.precision===model.precision) showView(state.result ? "result" : "studio");
+  }
   updateControls(state.status);
   if (!elements.models.hidden && (!previous || previous.busy !== data.busy
     || previous.model.label !== model.label || previous.loading !== data.loading)) refreshModels();
@@ -494,85 +502,6 @@ async function pollHealth() {
     updateControls(state.status);
   }
   healthTimer = setTimeout(pollHealth, health?.loading ? 700 : !state.modelReady ? 1500 : 8000);
-}
-
-async function refreshModels() {
-  try {
-    const response = await fetch("/api/models");
-    if (!response.ok) throw new Error();
-    models = await response.json();
-    renderModels();
-  } catch { modelError("Не удалось получить каталог. Откройте раздел ещё раз."); }
-}
-
-document.querySelectorAll("[data-version]").forEach(button => {
-  button.onclick = () => {
-    version = button.dataset.version;
-    renderModels();
-  };
-});
-
-function renderModels() {
-  const list = elements["model-list"];
-  const focused = list.contains(document.activeElement) ? document.activeElement.closest(".model-row")?.id : null;
-  list.replaceChildren();
-  document.querySelectorAll("[data-version]").forEach(button => {
-    button.setAttribute("aria-pressed", String(version === button.dataset.version));
-  });
-  for (const item of models.filter(m => m.version === version)) {
-    elements["weights-link"].href = item.source;
-    const row = document.createElement("section");
-    row.className = "model-row";
-    row.id = item.id;
-    const info = document.createElement("div");
-    const title = document.createElement("h2");
-    title.textContent = item.title;
-    const description = document.createElement("p");
-    description.textContent = item.description;
-    info.append(title, description);
-    const select = document.createElement("select");
-    select.setAttribute("aria-label", "Точность " + item.title);
-    const current = health?.model.id === item.id && health.ready;
-    item.variants.forEach(v => select.add(new Option(v.precision.toUpperCase()
-      + (v.installed ? " ✓" : ""), v.precision)));
-    select.value = choices.get(item.id) || (current ? health.model.precision :
-      item.variants.find(v => v.installed)?.precision || "fp32");
-    const size = document.createElement("span");
-    size.className = "size";
-    const button = document.createElement("button");
-    function refreshRow() {
-      const variant = item.variants.find(v => v.precision === select.value);
-      size.textContent = fileSize(variant.bytes);
-      const active = current && health.model.precision === select.value && variant.installed;
-      const label = active ? "Выбрана" : variant.installed ? "Выбрать" : "Скачать";
-      button.disabled = active || !health || health.busy;
-      button.className = active ? "active" : variant.installed ? "primary" : "";
-      button.replaceChildren(icon(active ? "ok" : variant.installed ? "check" : "download"), label);
-      button.setAttribute("aria-label", label + " " + item.title + " " + select.value.toUpperCase());
-      button.onclick = () => prepareModel(item.id, variant.precision, variant.installed);
-    }
-    select.onchange = () => { choices.set(item.id, select.value); refreshRow(); };
-    refreshRow();
-    row.append(info, select, size, button);
-    list.append(row);
-    if (focused === item.id) select.focus({preventScroll: true});
-  }
-}
-
-async function prepareModel(id, precision, activate) {
-  document.getElementById(id).querySelector("select").focus({preventScroll: true});
-  elements["model-list"].querySelectorAll("button").forEach(b => { b.disabled = true; });
-  try {
-    const response = await fetch("/api/models/" + id + "/" + precision + "?activate=" + activate,
-      {method: "POST"});
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error);
-    await pollHealth();
-    await refreshModels();
-  } catch (error) {
-    modelError(error.message || "Не удалось подготовить модель.");
-    renderModels();
-  }
 }
 
 /* ---------- транскрибация ---------- */
@@ -737,7 +666,7 @@ function renderHistory() {
     const title = document.createElement("span");
     const time = document.createElement("time");
     title.textContent = "Получаем название…";
-    entry.append(icon("wave"), title, time, icon("right"));
+    entry.append(title, time);
     entry.onclick = () => restore(id);
     const remove=document.createElement("button");
     remove.textContent="Удалить из памяти сервера";
@@ -940,7 +869,7 @@ elements["file-input"].addEventListener("change", () => {
   chooseFiles(elements["file-input"].files);
 });
 elements.dropzone.addEventListener("click", event => {
-  if (!isBusy(state.status) && !state.file && !event.target.closest("button, input")) openPicker();
+  if (!isBusy(state.status) && !state.file && !event.target.closest("button, input, #tape")) openPicker();
 });
 elements.dropzone.addEventListener("dragleave", (event) => {
   if (!elements.dropzone.contains(event.relatedTarget)) elements.dropzone.classList.remove("drag");
@@ -1003,7 +932,7 @@ window.addEventListener("error", () => {
   showError("Что-то пошло не так. Обновите страницу и повторите.");
 });
 
-pollHealth();
+window.addEventListener("DOMContentLoaded", pollHealth);
 updateControls("idle");
 const initialJob = sessionGet("active");
 if (initialJob) window.addEventListener("DOMContentLoaded", () => restore(initialJob));

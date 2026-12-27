@@ -22,12 +22,6 @@ from .paragraphs import Segment, Word
 
 logger = logging.getLogger("transcriber")
 
-# Reproduce the exact Hub snapshots used by the model acceptance tests.
-_REVISIONS = {
-    "silero-vad": "4eb445749f1adca3812a6a971e870c7d344d733d",
-    "gigaam-vad": "17f30d12288ec3d3ab8daa698b8d79d6b5eabfbb",
-}
-
 
 class EngineError(RuntimeError):
     """Ошибка движка распознавания (сообщения — по-русски)."""
@@ -149,8 +143,15 @@ class Engine:
         """Загрузить модели разделения говорящих; сбой не блокирует расшифровку."""
         if not self._settings.speakers:
             return
+        if not any(
+            (self._settings.diarization_dir / name).exists()
+            for name in ("segmentation.onnx", "embedding.onnx")
+        ):
+            self._diarization_ready = False
+            self._diarization_error = "Для разделения говорящих установите модели через каталог."
+            return
         try:
-            diarize.ensure_models(self._settings)
+            diarize.ensure_models(replace(self._settings, offline=True))
             # Only the worker instantiates native speaker sessions in normal use.
         except Exception as exc:
             # Разделение говорящих не обязательно для распознавания речи:
@@ -173,7 +174,7 @@ class Engine:
             msg = self._diarization_error or ("Модели разделения говорящих не загружены")
             raise diarize.DiarizationError(msg)
         if self._diarizer is None:
-            self._diarizer = diarize.load_diarizer(self._settings)
+            self._diarizer = diarize.load_diarizer(replace(self._settings, offline=True))
         return diarize.run_diarization(
             self._diarizer,
             waveform,
@@ -222,7 +223,7 @@ class Engine:
         import onnx_asr
 
         path = catalog.ensure_weights(
-            replace(self._settings, model=model, precision=precision), self.progress
+            replace(self._settings, model=model, precision=precision, offline=True), self.progress
         )
         sess = _session_options(self._settings.threads or 1)
         providers = ["CPUExecutionProvider"]
@@ -253,14 +254,12 @@ class Engine:
             raise ValueError(msg)
         import onnx_asr
 
-        subdir = "vad-silero" if vad == "silero-vad" else "vad-gigaam"
-        path = self._settings.models_dir / subdir
+        path = catalog.ensure_detector(replace(self._settings, offline=True), vad)
         try:
             loaded = onnx_asr.load_vad(
                 vad,
                 providers=["CPUExecutionProvider"],
                 path=str(path),
-                revision=_REVISIONS.get(vad),
                 sess_options=_session_options(1),
             )
         except Exception as exc:

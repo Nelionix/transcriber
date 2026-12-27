@@ -113,7 +113,11 @@ def ensure_models(settings: Settings) -> tuple[pathlib.Path, pathlib.Path]:
             raise DiarizationError(f"Файл модели поврежден: {path}. Удалите его и повторите.")
     if seg_path.is_file() and emb_path.is_file():
         return seg_path, emb_path
-    if settings.offline or os.environ.get("TRANSCRIBER_OFFLINE") == "1":
+    if (
+        settings.offline
+        or os.environ.get("TRANSCRIBER_OFFLINE") == "1"
+        or os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "TRUE", "YES", "ON"}
+    ):
         raise DiarizationError("Для офлайн-режима заранее загрузите модели разделения говорящих")
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -161,7 +165,7 @@ class _LoadedDiarizer:
 
 def load_diarizer(settings: Settings) -> _LoadedDiarizer:
     """Загрузить (и закешировать) разделитель говорящих sherpa-onnx."""
-    seg_path, emb_path = ensure_models(settings)
+    seg_path, emb_path = ensure_models(dataclasses.replace(settings, offline=True))
     key = (str(seg_path.parent), settings.threads)
     with _CACHE_LOCK:
         cached: _LoadedDiarizer | None = _DIARIZER_CACHE.get(key)

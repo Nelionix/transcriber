@@ -9,6 +9,8 @@ function renderConversation(doc) {
   const canvas = ui.timeline;
   canvas.height = ids.length * 38;
   const ctx = canvas.getContext("2d");
+  const styles = getComputedStyle(canvas);
+  const palette = Array.from({length:6}, (_, i) => styles.getPropertyValue("--voice-"+i).trim());
   const totals = new Map(), ends = new Map();
   const duration = turns.reduce((d,t)=>Math.max(d,t.end),0);
   let gaps = 0, silence = 0, interruptions = 0, end = 0;
@@ -20,7 +22,7 @@ function renderConversation(doc) {
     totals.set(id, (totals.get(id)||0)+Math.max(0,p.end-Math.max(last,p.start)));
     ends.set(id,Math.max(last,p.end));
     end = Math.max(end,p.end);
-    ctx.fillStyle = ["#9a56c0","#5381db","#159b86","#d67535","#d45782","#728a36"][id%6];
+    ctx.fillStyle = palette[id%6];
     ctx.fillRect(p.start/duration*1000, ids.indexOf(id)*38+4, Math.max(2,(p.end-p.start)/duration*1000),30);
   }
   ui["talk-stats"].textContent = "Паузы от 0,5 с — "+gaps+" ("+formatSeconds(silence)+") · Возможные перебивания от 0,2 с — "+interruptions;
