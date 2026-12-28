@@ -1,8 +1,8 @@
 Unicode true
 RequestExecutionLevel user
-Name "Transcriber 2.0.1"
+Name "Transcriber 2.0.2"
 InstallDir "$LOCALAPPDATA\Programs\Transcriber"
-OutFile "Transcriber-2.0.1-Setup-x64.exe"
+OutFile "Transcriber-2.0.2-Setup-x64.exe"
 SetCompressor /FINAL zlib
 Page license
 LicenseData "app\LICENSE"
@@ -17,7 +17,7 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Transcriber.lnk" "$INSTDIR\Transcriber.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Transcriber" "DisplayName" "Transcriber"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Transcriber" "DisplayVersion" "2.0.1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Transcriber" "DisplayVersion" "2.0.2"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Transcriber" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"

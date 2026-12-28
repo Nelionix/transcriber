@@ -6,10 +6,15 @@ class SpeechMeter extends AudioWorkletProcessor {
     this.voice=false;
   }
   process(inputs) {
-    const samples=inputs[0]?.[0];
-    if(!samples) return true;
-    for(const s of samples) {
-      this.peak=Math.max(this.peak,Math.abs(s));
+    const channels=inputs[0];
+    if(!channels?.length) return true;
+    for(let i=0;i<channels[0].length;i++) {
+      let s=0;
+      for(const channel of channels) {
+        this.peak=Math.max(this.peak,Math.abs(channel[i]));
+        s+=channel[i];
+      }
+      s/=channels.length;
       this.buffer[this.at++]=Math.max(-32768,Math.min(32767,Math.round(s*32767)));
       if(Math.abs(s)>.018) { this.voice=true; this.quiet=0; }
       else this.quiet++;

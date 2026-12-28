@@ -26,6 +26,8 @@ class Trial(BaseModel):
     end: float | None = Field(default=None, gt=0)
     reference: str = Field(default="", max_length=32000)
     priority: Literal["speed", "memory", "accuracy"] = "speed"
+    sound: audio.Sound = Field(default_factory=audio.Sound)
+    vad: Literal["gigaam-vad", "silero-vad"] | None = None
     channel: Literal[1, 2, 3, 4, 5, 6, 7, 8] | None = None
 
     @model_validator(mode="after")
@@ -110,7 +112,7 @@ def _measure(settings: Settings, source: audio.Media, trial: Trial) -> dict[str,
     end = int(trial.end * rate) if trial.end is not None else None
     for pcm, _ in audio.stream(
         source,
-        sound=audio.Sound(channel="separate") if trial.channel else None,
+        sound=trial.sound.model_copy(update={"channel": "separate"}) if trial.channel else trial.sound,
         seconds=settings.chunk_seconds,
         limit=settings.max_pcm_bytes,
     ):
@@ -135,6 +137,7 @@ def _measure(settings: Settings, source: audio.Media, trial: Trial) -> dict[str,
                         "start": unit.start + offset / rate,
                         "end": unit.end + offset / rate,
                         "text": unit.text,
+                        "join": getattr(unit, "join", False),
                     }
                 )
         if end is not None and cursor >= end:
@@ -147,6 +150,7 @@ def _measure(settings: Settings, source: audio.Media, trial: Trial) -> dict[str,
         "variant": settings.model + ":" + settings.precision,
         "seconds": seconds,
         "device": engine.device,
+        "vad": settings.vad,
         "threads": settings.threads,
         "speed": processed / rate / max(seconds, 1e-6),
         "memory": peak,
@@ -167,7 +171,8 @@ def run(settings: Settings, source: audio.Media, trial: Trial) -> dict[str, Any]
             for v in entry.variants(settings.models_dir)
         ):
             raise ValueError(f"Сначала установите {name} в каталоге моделей")
-        targets.append(replace(settings, model=model, precision=precision, speakers=False))
+        base = replace(settings, speakers=False, vad=trial.vad or settings.vad)
+        targets.append(catalog.runtime_settings(base, model, precision))
     rows = []
     for target in targets:
         try:

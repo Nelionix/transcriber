@@ -16,7 +16,7 @@ user = ctypes.windll.user32
 
 
 def message(text, flags=0):
-    return user.MessageBoxW(None, text, "Transcriber 2.0.1", flags | 0x10000)
+    return user.MessageBoxW(None, text, "Transcriber 2.0.2", flags | 0x10000)
 
 
 def start():
@@ -167,7 +167,7 @@ def start():
     tray = Icon(
         "Transcriber",
         image,
-        "Transcriber 2.0.1",
+        "Transcriber 2.0.2",
         Menu(
             MenuItem("Открыть · Ctrl+Alt+T", show, default=True),
             MenuItem("Модели · Ctrl+Alt+M", models),

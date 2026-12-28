@@ -23,6 +23,7 @@ class TimedWord(BaseModel):
     end: float = Field(ge=0, le=1e7)
     text: str
     estimated: bool = False
+    join: bool = False
 
 
 class Cue(BaseModel):
@@ -63,7 +64,7 @@ class Document(BaseModel):
                     end=p.end,
                     text=p.text,
                     speaker=name if labels else "",
-                    words=[TimedWord(start=w.start, end=w.end, text=w.text) for w in p.words],
+                    words=[TimedWord(start=w.start, end=w.end, text=w.text, join=w.join) for w in p.words],
                 )
             )
         return cls(title=result.title, timestamps=result.timestamps, paragraphs=paragraphs)
@@ -117,25 +118,33 @@ def _subtitles(paragraphs: list[Cue], vtt: bool) -> Iterator[str]:
     for p in sorted(paragraphs, key=lambda x: x.start):
         if not p.text.strip():
             continue
-        timed = bool(p.words) and [word.text for word in p.words] == p.text.split()
+        # Keep a time index by character so joined tokens need no synthetic spaces.
+        compact = "".join(p.text.split())
+        timed = bool(p.words) and "".join(w.text for w in p.words) == compact
+        starts = {}
+        if timed:
+            pos = 0
+            for w in p.words:
+                starts[pos] = round(w.start * 1000)
+                pos += len(w.text)
         lines = textwrap.wrap(
             " ".join(p.line(False).split()),
             width=42,
-            break_long_words=not timed,
+            break_long_words=not timed or any(w.join for w in p.words),
             break_on_hyphens=not timed,
         )
         blocks = ["\n".join(lines[i : i + 2]) for i in range(0, len(lines), 2)]
         start = round(p.start * 1000)
         duration = max(len(blocks), round(p.end * 1000) - start)
         boundary = start
-        offset = -len(p.speaker.split())
+        offset = -len("".join(p.speaker.split())) - int(bool(p.speaker))
         for i, block in enumerate(blocks):
             index += 1
             left = _time(boundary, vtt)
-            offset += len(block.split())
+            offset += len("".join(block.split()))
             candidate = start + (i + 1) * duration // len(blocks)
-            if timed and i + 1 < len(blocks) and 0 < offset < len(p.words):
-                point = round(p.words[offset].start * 1000)
+            if i + 1 < len(blocks) and offset in starts:
+                point = starts[offset]
                 if boundary < point < start + duration:
                     candidate = point
             boundary = min(start + duration - (len(blocks) - i - 1), max(boundary + 1, candidate))

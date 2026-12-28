@@ -14,7 +14,7 @@ import typing
 import webbrowser
 from collections.abc import AsyncIterator
 from contextlib import ExitStack, asynccontextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from urllib.parse import quote, urlsplit
 
 import fastapi
@@ -112,7 +112,7 @@ def create_app(
     (для тестов и инструментов); по умолчанию при loopback-адресе сервера
     разрешены только 127.0.0.1, localhost и ::1.
     """
-    default_device = settings.device
+    default_settings = settings
     if engine is None:
         engine = Engine(settings)
     if transcriber is None:
@@ -404,12 +404,10 @@ def create_app(
         extra_vad: bool = False,
     ) -> fastapi.Response:
         try:
-            catalog.selected(model, precision)
+            target = catalog.runtime_settings(default_settings, model, precision)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
-        target = replace(settings, model=model, precision=precision, device=default_device)
         if catalog.MODELS[model].version == "tinyasr":
-            target = replace(target, vad="silero-vad", device="cpu")
             extra_vad = False
         if (download or not activate) and (
             settings.offline or settings.private or catalog.downloads_disabled()
@@ -547,7 +545,7 @@ def create_app(
             except (TimeoutError, ValueError, LookupError) as exc:
                 raise fastapi.HTTPException(400, "Проверьте параметры теста и эталон") from exc
             try:
-                return JSONResponse(await asyncio.to_thread(run, settings, source, trial))
+                return JSONResponse(await asyncio.to_thread(run, default_settings, source, trial))
             except ValueError as exc:
                 raise fastapi.HTTPException(400, str(exc)) from exc
         finally:
@@ -780,6 +778,8 @@ def _job_payload(job: Job) -> dict[str, object]:
             "text": job.result.text,
             "timestamps": job.result.timestamps,
             "channel_mode": job.result.channel_mode,
+            "sound": job.result.sound.model_dump(),
+            "vad_id": job.result.vad,
             "variant": job.result.model + ":" + job.result.precision,
             "peaks": job.result.peaks,
             "paragraphs": [asdict(p) for p in job.result.paragraphs],

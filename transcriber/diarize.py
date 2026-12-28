@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 
 from .config import Settings
-from .paragraphs import Segment, Word
+from .paragraphs import Segment, Word, word_text
 
 logger = logging.getLogger("transcriber")
 
@@ -287,7 +287,7 @@ def assign_speakers(segments: list[Segment], diarization: Diarization) -> list[S
                 continue
             stop = seg.end if last else seg.words[i].start
             group = seg.words[first:i]
-            result.append(Segment(start, stop, " ".join(w.text for w in group), speaker, group))
+            result.append(Segment(start, stop, word_text(group), speaker, group))
             start, first, speaker = stop, i, next_speaker
     return result
 

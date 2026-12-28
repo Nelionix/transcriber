@@ -12,6 +12,11 @@ class Word:
     start: float
     end: float
     text: str
+    join: bool = False
+
+
+def word_text(words: tuple[Word, ...]) -> str:
+    return "".join(("" if not i or word.join else " ") + word.text for i, word in enumerate(words))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -99,7 +104,10 @@ def group_paragraphs(
             current_end = seg.end
         current_end = max(current_end, seg.end)
         if seg.text:
-            parts.append(seg.text)
+            if parts and seg.words and seg.words[0].join:
+                parts[-1] += seg.text
+            else:
+                parts.append(seg.text)
             words.extend(seg.words)
     if parts:
         paragraphs.append(

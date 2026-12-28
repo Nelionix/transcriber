@@ -194,6 +194,7 @@ def watch_folder(settings: Settings, args: argparse.Namespace) -> int:
                             filename=path.name,
                             save=False,
                             resume=args.resume,
+                            defer_cleanup=args.resume,
                             speakers=profile in ("meeting", "channels"),
                             timestamps=profile != "dictation",
                             sound=Sound(channel="separate" if profile == "channels" else "both"),
@@ -213,6 +214,8 @@ def watch_folder(settings: Settings, args: argparse.Namespace) -> int:
                             restoring and (args.obsidian / f"{name}.md").is_file()
                         ):
                             export(args.obsidian / f"{name}.md", document.export("md"))
+                        if args.resume:
+                            result.finish_export()
                         status = "done"
                         logger.info("Готово: %s", name)
                     except (OSError, RuntimeError, ValueError) as exc:

@@ -127,6 +127,14 @@ def selected(model: str, precision: str) -> Model:
     return item
 
 
+def runtime_settings(base: Settings, model: str, precision: str) -> Settings:
+    entry = selected(model, precision)
+    target = replace(base, model=model, precision=precision)
+    if entry.version == "tinyasr":
+        return replace(target, vad="silero-vad", device="cpu")
+    return target
+
+
 def last_working(defaults: Settings) -> Settings:
     try:
         saved = json.loads((defaults.models_dir / _LAST).read_text(encoding="utf-8"))

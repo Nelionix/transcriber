@@ -48,6 +48,17 @@ class Transcript:
     speakers_note: str | None = None
     timestamps: bool = False
     peaks: tuple[float, ...] = ()
+    sound: audio.Sound = dataclasses.field(default_factory=audio.Sound)
+    _pending: Journal | None = dataclasses.field(default=None, repr=False, compare=False)
+
+    def finish_export(self) -> None:
+        """Acknowledge publication of all outputs before disposing of checkpoints."""
+        if self._pending:
+            try:
+                self._pending.clear()
+                self._pending = None
+            except OSError:
+                logger.warning("Не удалось удалить контрольные точки")
 
 
 def _peaks(samples: np.ndarray, columns: int = 1024) -> tuple[float, ...]:
@@ -309,6 +320,7 @@ class Transcriber:
         audio_bytes: audio.Media,
         *,
         resume: bool = False,
+        defer_cleanup: bool = False,
         sound: audio.Sound | None = None,
         filename: str,
         vad: str | None = None,
@@ -513,13 +525,9 @@ class Transcriber:
         )
         control.begin_commit()
         out_path = _unique_path(settings.data_dir, title, document) if save else None
-        if journal:
-            try:
-                journal.clear()
-            except OSError:
-                logger.warning("Не удалось удалить контрольные точки")
-        report(1.0)
-        return Transcript(
+        result = Transcript(
+            _pending=journal,
+            sound=sound or audio.Sound(),
             title=title,
             text=text,
             markdown=document,
@@ -538,6 +546,10 @@ class Transcriber:
             speakers_note=note,
             timestamps=use_times,
         )
+        if not defer_cleanup:
+            result.finish_export()
+        report(1.0)
+        return result
 
 
 # Зарезервированные имена устройств Windows: стем нельзя оставлять как есть.

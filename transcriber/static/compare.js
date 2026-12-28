@@ -135,7 +135,7 @@ ui["retry-asr"].onclick = async () => {
     ui.comparison.textContent = "Для раздельных каналов выберите реплики одного говорящего.";
     return;
   }
-  const trial = {variants: [model]};
+  const trial = {variants: [model], sound: doc.sound || {}, vad: doc.vad_id};
   if (scope !== "all") {
     trial.start = parts[0].start;
     trial.end = Math.max(...parts.map(p => p.end));
@@ -155,10 +155,10 @@ ui["retry-asr"].onclick = async () => {
     let i = 0;
     for (const word of rows[0].units) {
       while (i+1 < parts.length && word.start+word.end >= parts[i].end+parts[i+1].start) i++;
-      groups[i].push(word.text);
+      groups[i].push(word);
     }
     parts.forEach((p,index) => {
-      const text = groups[index].join(" ").trim();
+      const text = wordText(groups[index]).trim();
       if (text !== p.text.trim()) alternatives.set(p,{model,text});
     });
     ui.comparison.textContent = alternatives.size ? "Различающихся реплик — " + alternatives.size

@@ -623,6 +623,7 @@ def _cmd_files(args: argparse.Namespace) -> int:
                     audio_bytes,
                     filename=path.name,
                     resume=args.resume,
+                    defer_cleanup=args.resume,
                     sound=args.sound,
                     save=target is None and original,
                     speakers=_speakers_setting(args),
@@ -647,6 +648,8 @@ def _cmd_files(args: argparse.Namespace) -> int:
                         unique=target is None,
                     )
                     written.add(out_path.resolve())
+                if args.resume:
+                    transcript.finish_export()
                 if transcript.speakers_note:
                     logger.warning("%s", transcript.speakers_note)
                 duration = transcript.duration_s

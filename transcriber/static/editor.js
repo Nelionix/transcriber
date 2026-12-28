@@ -9,6 +9,10 @@ let editing = false;
 let activeLine;
 let activeWord;
 
+function wordText(words) {
+  return words.map((w,i) => (i && !w.join ? " " : "") + w.text).join("");
+}
+
 function speakerName(p) {
   const doc = state.result;
   if (!(doc.num_speakers > 1) && !p.manualSpeaker) return "";
@@ -136,13 +140,13 @@ function renderLines() {
       };
       input.onfocus = () => selectCue(i);
       body.append(input);
-    } else if (p.words?.length && p.words.map(w => w.text).join(" ") === p.text) {
+    } else if (p.words?.length && wordText(p.words) === p.text) {
       p.words.forEach((word, i) => {
         const span = document.createElement("span");
         span.className = "word";
         span.textContent = word.text;
         if (state.file) span.onclick = () => playFrom(word.start);
-        if (i) body.append(" ");
+        if (i && !word.join) body.append(" ");
         body.append(span);
       });
     } else body.append(p.text);
@@ -161,6 +165,15 @@ function renderLines() {
 function initEditor(doc) {
   editing = false;
   doc.names ||= {};
+  // Older documents retained word times but not the no-space marker.
+  for (const p of doc.paragraphs) {
+    if (!p.words?.length || p.words[0].join !== undefined) continue;
+    let pos = 0;
+    for (const w of p.words) {
+      w.join = pos > 0 && p.text.startsWith(w.text,pos);
+      pos += w.text.length + (pos && !w.join ? 1 : 0);
+    }
+  }
   initStudio(doc);
   initComparison(doc);
   resetAssistant();

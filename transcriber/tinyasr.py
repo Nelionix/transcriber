@@ -99,7 +99,7 @@ class TinyASR:
             words: list[Word] = []
             text = ""
             for item in json.loads(self._string(ptr)):
-                word = Word(item["start"], item["end"], item["text"])
+                word = Word(item["start"], item["end"], item["text"], bool(item.get("join")))
                 if text and not item.get("join"):
                     text += " "
                 text += word.text

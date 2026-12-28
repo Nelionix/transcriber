@@ -170,7 +170,13 @@ ui.comment.oninput = () => {
 ui.split.onclick = () => {
   const p = currentCue();
   let at = rowAt(cue).querySelector("textarea").selectionStart;
-  if (at && at < p.text.length && !/\s/.test(p.text[at-1] + p.text[at])) {
+  let boundary = 0;
+  const joined = p.words?.some((w,i) => {
+    if (i && w.join && boundary === at) return true;
+    boundary += w.text.length + (i && !w.join ? 1 : 0);
+    return false;
+  });
+  if (!joined && at && at < p.text.length && !/\s/.test(p.text[at-1] + p.text[at])) {
     const next = p.text.slice(at).search(/\s/);
     const prev = p.text.slice(0,at).match(/\S+$/)?.[0].length ?? at;
     at = next >= 0 && (prev === at || next <= prev) ? at+next : at-prev;
@@ -180,8 +186,12 @@ ui.split.onclick = () => {
     ui["cue-message"].textContent = "Поставьте курсор между словами в реплике.";
     return;
   }
-  const i = left.split(/\s+/).length;
-  const whole = (left + " " + right) === p.words?.map(w => w.text).join(" ");
+  let i = 0, length = 0;
+  while (i < (p.words?.length || 0) && length < left.length) {
+    const w = p.words[i++];
+    length += w.text.length + (i > 1 && !w.join ? 1 : 0);
+  }
+  const whole = i > 0 && i < p.words.length && length === left.length && wordText(p.words) === p.text;
   const estimate = p.start + (p.end-p.start) * at / p.text.length;
   const midpoint = whole ? (p.words[i-1].end + p.words[i].start)/2 : estimate;
   const cut = Math.max(p.start+.01, Math.min(p.end-.01, midpoint));
@@ -207,11 +217,11 @@ ui.merge.onclick = () => {
     return;
   }
   if (p.speaker !== next.speaker && !confirm("Оставить говорящего первой реплики?")) return;
-  p.text = (p.text.trimEnd() + " " + next.text.trimStart()).trim();
+  p.text = (p.text.trimEnd() + (next.words?.[0]?.join ? "" : " ") + next.text.trimStart()).trim();
   p.end = Math.max(p.end,next.end);
   p.start = Math.min(p.start,next.start);
   p.words = [...(p.words || []), ...(next.words || [])];
-  if (p.words.map(w => w.text).join(" ") !== p.text) p.words = [];
+  if (wordText(p.words) !== p.text) p.words = [];
   p.comment = [p.comment,next.comment].filter(Boolean).join("\n");
   p.bookmark = !!(p.bookmark || next.bookmark);
   p.checked = false;
