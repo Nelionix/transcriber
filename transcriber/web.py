@@ -429,6 +429,8 @@ def create_app(
     def ai_settings() -> dict[str, typing.Any]:
         from .assistant import remembered
 
+        if settings.private:
+            raise fastapi.HTTPException(403, "Ассистент отключён в приватном режиме")
         return remembered(settings.models_dir).model_dump()
 
     @app.post("/api/ai/{action}")

@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = Path(os.getenv("TRANSCRIBER_BUILD_DIR", ROOT / "dist"))
 CACHE = Path(os.getenv("TRANSCRIBER_SDK_CACHE", OUT / "downloads"))
-NAME = "Transcriber-2.0.0"
+NAME = "Transcriber-2.0.1"
 
 
 def download(name, url, sha):

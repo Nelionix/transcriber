@@ -2,7 +2,17 @@
 
 // Only opted-in transcripts are persisted. Audio never enters IndexedDB.
 let storage;
-let revision = 0;
+const updates = !confidential && typeof BroadcastChannel !== "undefined"
+  ? new BroadcastChannel("transcriber.library.updates") : null;
+if (updates) updates.onmessage = ({data}) => {
+  if (data.removed && state.result?.stored && state.jobId === data.id) {
+    state.result.stored = false;
+    state.dirty = true;
+    ui["edit-state"].textContent = "Документ удалён в другой вкладке. Автосохранение остановлено.";
+    updateLibraryButton();
+  }
+  if (!ui.recent.hidden && !vaultLocked()) showLibrary();
+};
 function database() {
   if (!storage) storage = new Promise((resolve, reject) => {
     const open = indexedDB.open("transcriber.library", 1);
@@ -29,22 +39,43 @@ function updateLibraryButton() {
 }
 
 async function persist(doc, id) {
-  const token = ++revision;
+  const expected = doc.revision;
+  const create = !doc.stored;
+  const revision = crypto.getRandomValues(new Uint32Array(4)).join("-");
+  // Reserve the next revision synchronously so rapid edits form a chain.
+  doc.revision = revision;
   doc.stored = true;
   try {
-    await library("put", {id, date: Date.now(), doc});
-    if (doc !== state.result || token !== revision) return;
-    if (doc.masked) rememberActive(id);
+    const snapshot = structuredClone(doc);
+    snapshot.rawDirty = snapshot.unsaved = false;
+    const saved = await changeDocument(id, current => {
+      if (create ? !!current : !current || current.doc.revision !== expected) {
+        throw new DocumentConflict();
+      }
+      if (current) snapshot.favorite = current.doc.favorite;
+      return {id, date: Date.now(), doc: snapshot};
+    });
+    updates?.postMessage({id});
+    if (doc !== state.result || revision !== doc.revision || !doc.stored) return;
+    doc.favorite = saved.doc.favorite;
+    if (doc.masked || id.startsWith("copy-")) rememberActive(id);
     doc.rawDirty = doc.unsaved = state.dirty = false;
     ui["edit-state"].textContent = "Сохранено в этом браузере";
     updateLibraryButton();
-  } catch {
+  } catch (error) {
+    if (revision !== doc.revision) return;
     doc.stored = false;
-    if (doc === state.result) {
-      state.dirty = true;
-      updateLibraryButton();
+    if (doc !== state.result) return;
+    state.dirty = true;
+    updateLibraryButton();
+    const conflict = error instanceof DocumentConflict;
+    ui["edit-state"].textContent = conflict
+      ? "Документ изменён или удалён в другой вкладке. Скачайте свои правки или сохраните копию."
+      : "Не удалось сохранить в браузере. Скачайте документ.";
+    if (conflict) {
+      doc.saveAsCopy = true;
+      ui.keep.textContent = "Сохранить копию";
     }
-    setStatus("Не удалось сохранить в браузере. Скачайте документ.");
   }
 }
 
@@ -52,7 +83,18 @@ function autoSave() {
   const doc = state.result;
   if (doc?.stored) persist(doc, state.jobId);
 }
-ui.keep.onclick = () => persist(state.result, state.jobId);
+ui.keep.onclick = () => {
+  const doc = state.result;
+  if (!doc || doc.stored) return;
+  if (doc.saveAsCopy) {
+    delete doc.saveAsCopy;
+    state.jobId = "copy-" + crypto.getRandomValues(new Uint32Array(4)).join("-");
+    doc.title += " (копия)";
+    ui["result-title"].textContent = doc.title;
+    documentChanged("Создание копии");
+  }
+  persist(doc, state.jobId);
+};
 
 async function showLibrary() {
   const search = ui.search.value.trim().toLocaleLowerCase();
@@ -69,7 +111,13 @@ async function showLibrary() {
       row.className = "library-row";
       const open = document.createElement("button");
       open.textContent = doc.title;
-      open.onclick = () => openSaved(id, doc);
+      open.onclick = async () => {
+        try {
+          const latest = await library("get", id);
+          if (latest && !vaultLocked()) openSaved(id, latest.doc);
+          else showLibrary();
+        } catch { setStatus("Не удалось открыть документ."); }
+      };
       const time = document.createElement("time");
       time.className = "hint";
       time.textContent = new Date(date).toLocaleDateString("ru-RU") + " · " + formatSeconds(doc.duration_s);
@@ -80,21 +128,31 @@ async function showLibrary() {
       const remove = document.createElement("button");
       remove.textContent = "Удалить";
       star.onclick = async () => {
-        if (state.jobId === id && state.result) state.result.favorite = !doc.favorite;
-        doc.favorite = !doc.favorite;
-        await persist(doc,id);
+        try {
+          const saved = await changeDocument(id, item => {
+            if (!item) throw new DocumentConflict();
+            item.doc.favorite = !item.doc.favorite;
+            return item;
+          });
+          if (state.jobId === id && state.result) state.result.favorite = saved.doc.favorite;
+          updates?.postMessage({id});
+        } catch { setStatus("Не удалось изменить избранное. Проверьте библиотеку."); }
         showLibrary();
       };
       remove.onclick = async () => {
         if (!confirm("Удалить из библиотеки браузера? Файл на сервере останется.")) return;
         try {
-          await library("delete", id);
+          await changeDocument(id, current => {
+            if (current && current.doc.revision !== doc.revision) throw new DocumentConflict();
+            return null;
+          });
+          updates?.postMessage({id, removed: true});
           if (state.jobId === id && state.result) {
             state.result.stored = false;
             updateLibraryButton();
           }
           showLibrary();
-        } catch { setStatus("Удалить не удалось."); }
+        } catch { setStatus("Документ изменился. Проверьте библиотеку."); showLibrary(); }
       };
       row.append(star, open, time, remove);
       ui.library.append(row);

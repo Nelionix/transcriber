@@ -100,18 +100,21 @@ def watch_folder(settings: Settings, args: argparse.Namespace) -> int:
             db.execute("UPDATE jobs SET state='waiting' WHERE state='running'")
             db.commit()
             retry: dict[str, float] = {}
+            # A cache hit is valid only in this process and for a limited time.
+            verified: dict[Path, tuple[int, int, float]] = {}
             previous = scan(folder)
             while True:
                 time.sleep(args.interval)
                 current = scan(folder)
                 stable = [p for p in current if current[p] == previous.get(p)]
                 previous = current
+                verified = {p: v for p, v in verified.items() if p in current}
                 stable.sort(
                     key=lambda p: current[p][int(args.priority == "shortest")],
                     reverse=args.priority == "newest",
                 )
                 failed = False
-                queue: dict[str, tuple[Path, str, str]] = {}
+                queue: dict[str, tuple[Path, str, str, bool]] = {}
                 for path in stable:
                     stamp, size = current[path]
                     try:
@@ -121,7 +124,15 @@ def watch_folder(settings: Settings, args: argparse.Namespace) -> int:
                             "SELECT hash FROM files WHERE path=? AND stamp=? AND size=?",
                             (str(path), stamp, size),
                         ).fetchone()
-                        checksum = row[0] if row else digest(path)
+                        stat = path.stat()
+                        fingerprint = (stat.st_ino, stat.st_ctime_ns)
+                        known = verified.get(path)
+                        now = time.monotonic()
+                        if row and known and known[:2] == fingerprint and now < known[2]:
+                            checksum = row[0]
+                        else:
+                            checksum = digest(path)
+                            verified[path] = (*fingerprint, now + 300)
                         key = hashlib.sha256((group + checksum).encode()).hexdigest()
                         name = template.format(
                             stem=path.stem,
@@ -134,22 +145,46 @@ def watch_folder(settings: Settings, args: argparse.Namespace) -> int:
                             "INSERT OR REPLACE INTO files VALUES (?,?,?,?)",
                             (str(path), stamp, size, checksum),
                         )
-                        db.execute("INSERT OR IGNORE INTO jobs VALUES (?,?,'waiting')", (key, name))
+                        db.execute(
+                            "INSERT OR IGNORE INTO jobs VALUES (?,?,'waiting')",
+                            (key, name),
+                        )
                         name, status = db.execute(
                             "SELECT name,state FROM jobs WHERE id=?", (key,)
                         ).fetchone()
-                        if status != "done":
-                            queue.setdefault(
-                                key, (path, checksum, _title_from_filename(name + ".txt"))
-                            )
+                        if status == "done":
+                            targets = [output / f"{name}.{fmt}" for fmt in args.formats]
+                            if args.obsidian:
+                                targets.append(args.obsidian / f"{name}.md")
+                            if all(p.is_file() for p in targets):
+                                continue
+                            if not args.restore_missing:
+                                failed = True
+                                if time.monotonic() >= retry.get(key, 0):
+                                    logger.warning(
+                                        "%s: нет результата. Используйте --restore-missing",
+                                        name,
+                                    )
+                                    retry[key] = time.monotonic() + 300
+                                continue
+                        queue.setdefault(
+                            key,
+                            (
+                                path,
+                                checksum,
+                                _title_from_filename(name + ".txt"),
+                                status == "done",
+                            ),
+                        )
                     except (OSError, ValueError) as exc:
                         failed = True
                         logger.warning("%s: %s", path.name, exc)
                 db.commit()
-                for key, (path, checksum, name) in queue.items():
+                for key, (path, checksum, name, restoring) in queue.items():
                     if time.monotonic() < retry.get(key, 0):
                         continue
-                    db.execute("UPDATE jobs SET state='running' WHERE id=?", (key,))
+                    if not restoring:
+                        db.execute("UPDATE jobs SET state='running' WHERE id=?", (key,))
                     db.commit()
                     try:
                         if path.is_symlink() or digest(path) != checksum:
@@ -168,18 +203,22 @@ def watch_folder(settings: Settings, args: argparse.Namespace) -> int:
                         document = Document.from_transcript(result)
                         document.title = name
                         for fmt in dict.fromkeys(args.formats):
+                            if restoring and (output / f"{name}.{fmt}").is_file():
+                                continue
                             export(
                                 output / f"{name}.{fmt}",
                                 document.export(fmt),
                             )
-                        if args.obsidian:
+                        if args.obsidian and not (
+                            restoring and (args.obsidian / f"{name}.md").is_file()
+                        ):
                             export(args.obsidian / f"{name}.md", document.export("md"))
                         status = "done"
                         logger.info("Готово: %s", name)
                     except (OSError, RuntimeError, ValueError) as exc:
                         logger.error("Ошибка задания %s: %s", name, exc)
                         failed = True
-                        status = "failed"
+                        status = "done" if restoring else "failed"
                         retry[key] = time.monotonic() + 300
                     db.execute("UPDATE jobs SET state=? WHERE id=?", (status, key))
                     db.commit()

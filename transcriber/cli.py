@@ -178,6 +178,11 @@ def build_parser() -> argparse.ArgumentParser:
     watch.add_argument("--interval", type=_positive_int, default=5)
     watch.add_argument("--once", action="store_true")
     watch.add_argument("--resume", action="store_true")
+    watch.add_argument(
+        "--restore-missing",
+        action="store_true",
+        help="Повторно создать отсутствующие результаты без замены имеющихся файлов",
+    )
     _add_common_model_args(watch)
     bench = subparsers.add_parser("benchmark", help="Сравнить установленные модели")
     _resources(bench)

@@ -57,12 +57,22 @@ async function syncSeal() {
     throw Error();
   }
 }
-function library(method,...values) {
-  const value=method==="put" ? structuredClone(values[0]) : values[0];
+// Keep read, revision check and write inside the same cross-tab lock.
+class DocumentConflict extends Error {}
+function changeDocument(id, change) {
   return serialized(async()=>{
     await syncSeal();
-    if(method==="put") return rawStore("put",seal?await encryptItem(masterKey,value):value);
-    if(method==="delete") return rawStore("delete",value);
+    const row=await rawStore("get",id);
+    const current=row && (seal ? await decryptItem(masterKey,row) : row);
+    const item=change(current);
+    if(!item) return rawStore("delete",id);
+    await rawStore("put",seal?await encryptItem(masterKey,item):item);
+    return item;
+  });
+}
+function library(method,value) {
+  return serialized(async()=>{
+    await syncSeal();
     const rows=method==="getAll" ? await rawStore("getAll") : [await rawStore("get",value)];
     const items=[];
     const days=Number(localStorage.getItem(setting("days")));

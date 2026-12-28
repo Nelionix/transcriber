@@ -9,6 +9,22 @@
 *.flac
 *.webm
 *.mp4
+*.aac
+*.aiff
+*.oga
+*.mov
+*.mkv
+*.wma
+*.amr
+*.3gp
+.transcriber.sqlite3*
+/Inbox/
+/Results/
+/Vault/
+/Workspace/
+*.keystore
+*.jks
+*.pfx
 
 # Local environment and build output
 .env

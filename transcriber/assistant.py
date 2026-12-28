@@ -113,7 +113,7 @@ def available(cfg: Connection) -> list[str]:
         raise ValueError("API не вернул список моделей.")
     result = []
     for row in rows:
-        if not isinstance(row, dict) or row.get("remote_host"):
+        if not isinstance(row, dict) or row.get("remote_host") or row.get("remote_model"):
             continue
         name = row.get("name" if native else "id")
         if isinstance(name, str) and name and not _cloud(name):
@@ -174,8 +174,8 @@ def _chunks(text: str, budget: int) -> list[str]:
 
 def generate(query: Query, root: Path) -> dict[str, Any]:
     cfg = query.connection
-    if not cfg.model or _cloud(cfg.model):
-        raise ValueError("Выберите локальную модель.")
+    if not cfg.model or _cloud(cfg.model) or cfg.model not in available(cfg):
+        raise ValueError("Выберите установленную локальную модель из списка сервера.")
     if not query.text.strip() or query.task not in TASKS:
         raise ValueError("Проверьте текст и тип задачи.")
     if query.task in ("chat", "custom") and not query.prompt.strip():
