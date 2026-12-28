@@ -61,18 +61,37 @@ function renderModels() {
     || group.find(item=>item.id===health.model.id && health.ready)
     || group.find(item=>item.variants.some(v=>v.installed)) || group[0];
   selectedModel = selected.id;
+  const tiny = version === "tinyasr";
   elements["weights-link"].href = selected.source;
-  for (const item of group) {
-    const active = health.ready && health.model.id===item.id;
-    const note = active ? "В работе" : item.variants.some(v=>v.installed) ? "На диске" : "";
-    const {label,input} = radioRow("model",item.id,item===selected,
-      item.title.replace(/^GigaAM v[34] /,""),item.description,note);
-    label.className = "model-row";
-    input.onchange = () => {
-      selectedModel = item.id;
-      renderWeights(item);
+  elements["weights-link"].textContent = tiny ? "TelegramMessenger" : "istupakov";
+  elements["tiny-runtime"].hidden = elements["tiny-picker"].hidden = !tiny;
+  list.hidden = tiny;
+  if (tiny) {
+    const languages = elements["tiny-language"];
+    languages.disabled = requestingModel || health.busy;
+    languages.replaceChildren(...group.map(item => {
+      const status = health.ready && health.model.id === item.id ? " · В работе"
+        : item.variants[0].installed ? " · На диске" : "";
+      return new Option(item.title.replace("TinyASR · ", "") + status, item.id);
+    }));
+    languages.value = selected.id;
+    languages.onchange = () => {
+      selectedModel = languages.value;
+      renderWeights(group.find(item => item.id === selectedModel));
     };
-    list.append(label);
+  } else {
+    for (const item of group) {
+      const active = health.ready && health.model.id===item.id;
+      const note = active ? "В работе" : item.variants.some(v=>v.installed) ? "На диске" : "";
+      const {label,input} = radioRow("model",item.id,item===selected,
+        item.title.replace(/^GigaAM v[34] /,""),item.description,note);
+      label.className = "model-row";
+      input.onchange = () => {
+        selectedModel = item.id;
+        renderWeights(item);
+      };
+      list.append(label);
+    }
   }
   elements.install.hidden = false;
   renderWeights(selected);
@@ -80,10 +99,11 @@ function renderModels() {
 
 function renderWeights(item) {
   const variants = elements["weight-options"];
+  if (item.version === "tinyasr") elements["tiny-pack"].textContent = item.description;
   variants.replaceChildren();
   const current = health.ready && item.id===health.model.id;
   const precision = choices.get(item.id) || (current ? health.model.precision :
-    item.variants.find(v=>v.installed)?.precision || "int8");
+    item.variants.find(v=>v.installed)?.precision || item.variants.at(-1).precision);
   choices.set(item.id,precision);
   elements["choice-title"].textContent = item.title;
   for (const v of [...item.variants].reverse()) {
@@ -104,12 +124,13 @@ function updateInstall() {
   if (!item || !health) return;
   const variant = item.variants.find(v=>v.precision===choices.get(item.id));
   const active = health.ready && health.model.id===item.id && health.model.precision===variant.precision;
-  const main = health.vad.options.find(v=>v.id===health.vad.default);
+  const tiny = item.version === "tinyasr";
+  const main = health.vad.options.find(v=>v.id===(tiny ? "silero-vad" : health.vad.default));
   const extra = health.vad.options.find(v=>v.id!==main.id);
   const offline = health.offline || confidential;
   const busy = requestingModel || health.busy;
   const addSpeakers = !health.speakers.installed && !offline;
-  const addDetector = extra && !extra.installed && !offline;
+  const addDetector = !tiny && extra && !extra.installed && !offline;
   elements["speaker-option"].hidden = !addSpeakers;
   elements["vad-option"].hidden = !addDetector;
   if (addDetector) {

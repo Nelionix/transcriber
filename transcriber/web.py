@@ -112,6 +112,7 @@ def create_app(
     (для тестов и инструментов); по умолчанию при loopback-адресе сервера
     разрешены только 127.0.0.1, localhost и ::1.
     """
+    default_device = settings.device
     if engine is None:
         engine = Engine(settings)
     if transcriber is None:
@@ -348,6 +349,7 @@ def create_app(
             "model_error": model_error,
             "model": {
                 "id": settings.model,
+                "version": catalog.MODELS[settings.model].version,
                 "label": markdown.model_label(settings.model, settings.precision),
                 "precision": settings.precision,
             },
@@ -405,7 +407,10 @@ def create_app(
             catalog.selected(model, precision)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
-        target = replace(settings, model=model, precision=precision)
+        target = replace(settings, model=model, precision=precision, device=default_device)
+        if catalog.MODELS[model].version == "tinyasr":
+            target = replace(target, vad="silero-vad", device="cpu")
+            extra_vad = False
         if (download or not activate) and (
             settings.offline or settings.private or catalog.downloads_disabled()
         ):
@@ -613,6 +618,8 @@ def create_app(
             return JSONResponse({"error": "Файл пуст"}, status_code=400)
 
         vad = fields.get("vad")
+        if settings.model.startswith("tinyasr-") and vad not in (None, "silero-vad"):
+            return JSONResponse({"error": "TinyASR использует Silero VAD"}, status_code=400)
         if vad is not None and vad not in settings.vad_options:
             return JSONResponse({"error": f"Неизвестный детектор речи: {vad}"}, status_code=400)
 

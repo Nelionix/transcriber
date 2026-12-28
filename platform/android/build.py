@@ -1,7 +1,9 @@
 """Build for ARM64 with the command-line Android SDK. No model weights in the APK."""
 
+import concurrent.futures
 import hashlib
 import importlib.metadata
+import json
 import os
 import subprocess
 import tempfile
@@ -30,6 +32,125 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
+TINY = json.loads((ROOT / "transcriber/weights.json").read_text("utf-8"))["tinyasr"]
+TINY_FILES = [
+    "LICENSE",
+    "include/tinyasr.h",
+    *(
+        "src/" + module + ".rs"
+        for module in [
+            "compat",
+            "context",
+            "fbank",
+            "ffi",
+            "file",
+            "kernels",
+            "lib",
+            "lid/ffi",
+            "lid/gemm",
+            "lid/mod",
+            "model",
+            "no_std_runtime",
+            "onnx",
+            "par",
+            "pool",
+            "session",
+            "text",
+            "tinypar",
+            "vad",
+            "zapformer",
+        ]
+    ),
+]
+
+
+def tiny_catalog(tmp):
+    # Generate Java constants from the same signed-off metadata as the desktop.
+    output = tmp / "TinyCatalog.java"
+    rows = []
+    for key, (language, name, label) in TINY["languages"].items():
+        size, digest = TINY["files"][name]
+        rows.append(
+            f'        new Model("tinyasr-{key}", "{language}", "{label}", '
+            f'new Part("{name}", {size}, "{digest}"), VAD),'
+        )
+    size, digest = TINY["files"]["silero_vad.onnx.gz"]
+    output.write_text(
+        "package io.github.nelionix.transcriber;\n"
+        "import io.github.nelionix.transcriber.Models.Model;\n"
+        "import io.github.nelionix.transcriber.Models.Part;\n"
+        "final class TinyCatalog {\n"
+        f'    static final String URL = "{TINY["source"]}/resolve/{TINY["revision"]}/models/";\n'
+        f'    static final Part VAD = new Part("silero_vad.onnx.gz", {size}, "{digest}");\n'
+        "    static final Model[] LANGUAGES = {\n" + "\n".join(rows) + "\n    };\n}\n",
+        encoding="utf-8",
+    )
+    return output
+
+
+def build_tiny(tmp):
+    # Fetch only the dependency-free library sources, never the upstream model tree.
+    root = tmp / "tinyasr"
+    clang = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+
+    def fetch(name):
+        url = f"https://raw.githubusercontent.com/dkaraush/tinyasr/{TINY['runtime']}/{name}"
+        with urllib.request.urlopen(url, timeout=90) as response:
+            return response.read()
+
+    checksum = hashlib.sha256()
+    with concurrent.futures.ThreadPoolExecutor(4) as workers:
+        for name, data in zip(TINY_FILES, workers.map(fetch, TINY_FILES), strict=True):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            checksum.update(f"{name} {len(data)}\n".encode() + data)
+    if checksum.hexdigest() != "5e95aab46b80d286a467c2f96d3217e5299b2b2ae5cc30639fe7203028409291":
+        raise ValueError("Check pinned TinyASR sources")
+    run(
+        "rustc",
+        "--crate-name",
+        "tinyasr",
+        "--edition",
+        "2024",
+        "--cfg",
+        'feature="std"',
+        "--cfg",
+        'feature="c-api"',
+        "--crate-type",
+        "staticlib",
+        "--target",
+        "aarch64-linux-android",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "panic=abort",
+        "-C",
+        "relocation-model=pic",
+        root / "src/lib.rs",
+        "-o",
+        root / "libtinyasr.a",
+    )
+    run(
+        clang,
+        "--target=aarch64-linux-android26",
+        "-O2",
+        "-shared",
+        "-fPIC",
+        "-Wl,-z,max-page-size=16384,--no-undefined,--exclude-libs,ALL,-s",
+        "-I",
+        root / "include",
+        HERE / "tinyasr.c",
+        root / "libtinyasr.a",
+        "-lz",
+        "-ldl",
+        "-lm",
+        "-llog",
+        "-o",
+        tmp / "jni/arm64-v8a/libtinyasr.so",
+    )
+
+
 def build(tmp):
     OUT.mkdir(exist_ok=True)
     get(
@@ -51,6 +172,7 @@ def build(tmp):
         for name in aar.namelist():
             if name == "classes.jar" or name.startswith("jni/arm64-v8a/"):
                 aar.extract(name, tmp)
+    build_tiny(tmp)
     dist = importlib.metadata.distribution("onnx-asr")
     graph = Path(dist.locate_file("onnx_asr/preprocessors/data/gigaam_v4.onnx"))
     if (
@@ -100,6 +222,7 @@ def build(tmp):
         "-d",
         tmp / "classes",
         *sorted(HERE.glob("*.java")),
+        tiny_catalog(tmp),
     )
     run(
         TOOLS / "d8",
@@ -114,13 +237,12 @@ def build(tmp):
     )
     with ZipFile(raw, "a", ZIP_DEFLATED) as apk:
         apk.write(tmp / "classes.dex", "classes.dex")
+        apk.write(tmp / "tinyasr/LICENSE", "assets/TinyASR-LICENSE")
         apk.write(graph, "assets/gigaam_v4.onnx")
         apk.write(ROOT / "LICENSE", "assets/LICENSE")
         for name in ("ORT-LICENSE", "ORT-NOTICES"):
             apk.write(tmp / name, "assets/" + name)
-        license_file = next(
-            f for f in dist.files if f.name == "LICENSE" and "dist-info" in str(f)
-        )
+        license_file = next(f for f in dist.files if f.name == "LICENSE" and "dist-info" in str(f))
         apk.write(dist.locate_file(license_file), "assets/onnx-asr-LICENSE")
         for lib in (tmp / "jni/arm64-v8a").glob("*.so"):
             apk.write(lib, "lib/arm64-v8a/" + lib.name)

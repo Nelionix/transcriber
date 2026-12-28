@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Локальная расшифровка русской речи в Markdown с GigaAM">
+  <meta name="description" content="Локальная расшифровка речи в Markdown с GigaAM и TinyASR">
   <title>Transcriber · Расшифровка</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/tokens.css">
@@ -197,16 +197,22 @@
     </section>
     <section id="models" class="view" hidden>
       <div class="heading">
-        <h1 tabindex="-1">Модели GigaAM</h1>
-        <div class="segmented" role="group" aria-label="Версия GigaAM">
+        <h1 tabindex="-1">Модели распознавания</h1>
+        <div class="segmented" role="group" aria-label="Семейство моделей">
           <button data-version="v4" aria-pressed="true">GigaAM v4</button>
           <button data-version="v3" aria-pressed="false">GigaAM v3</button>
+          <button data-version="tinyasr" aria-pressed="false">TinyASR</button>
         </div>
       </div>
       <div class="workspace catalog">
         <section aria-label="Распознавание">
+          <div id="tiny-picker" hidden>
+            <label for="tiny-language">Язык записи</label>
+            <select id="tiny-language"></select>
+            <p class="hint" id="tiny-pack"></p>
+          </div>
           <div id="model-list" role="radiogroup" aria-label="Модель распознавания"></div>
-          <p class="source-note">ONNX от <a id="weights-link" target="_blank" rel="noopener">istupakov</a> на Hugging Face. Файлы проверяются по SHA-256.</p>
+          <p class="source-note">Веса от <a id="weights-link" target="_blank" rel="noopener">istupakov</a> на Hugging Face. <span id="tiny-runtime" hidden>Движок TinyASR загружается с GitHub.</span> Файлы проверяются по SHA-256.</p>
         </section>
         <section class="settings" id="install" hidden>
           <h2 id="choice-title"></h2>

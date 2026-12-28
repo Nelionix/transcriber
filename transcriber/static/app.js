@@ -76,7 +76,7 @@ for (const tab of document.querySelectorAll("nav button")) {
 }
 elements["model-select"].onclick = () => {
   if (health?.ready) {
-    version = health.model.id.split("-")[1];
+    version = health.model.version;
     selectedModel = health.model.id;
     choices.set(selectedModel,health.model.precision);
   }
@@ -445,7 +445,7 @@ function applyHealth(data) {
   const {model, transfer} = data;
   if (!previous && data.ready) {
     selectedModel = model.id;
-    version = selectedModel.split("-")[1];
+    version = model.version;
   }
   if (!previous && !data.ready && !data.loading && !state.file && !state.result && !elements.studio.hidden) showView("models");
   if (data.speakers.ready && !previous?.speakers.ready) elements.speakers.checked = data.speakers.default;
@@ -453,7 +453,7 @@ function applyHealth(data) {
   elements["add-speakers"].hidden = data.speakers.ready || data.offline || data.loading;
   for (const option of elements["vad-select"].options) {
     const item = data.vad.options.find(v => v.id === option.value);
-    option.disabled = !item?.installed;
+    option.disabled = !item?.installed || (model.version === "tinyasr" && option.value !== "silero-vad");
   }
   if (elements["vad-select"].selectedOptions[0]?.disabled) elements["vad-select"].value = data.vad.default;
   state.modelReady = data.ready && !data.loading && !data.busy;
@@ -462,7 +462,7 @@ function applyHealth(data) {
   const label = data.loading ? "Подготовка…" : !data.ready ? "Нет модели"
     : data.busy ? "Сервер занят" : data.standby ? "В режиме ожидания" : "Модель готова";
   if (status.textContent !== label) status.textContent = label;
-  elements["model-name"].textContent = data.ready ? model.label.split(" (")[0] : "Выбрать модель";
+  elements["model-name"].textContent = data.ready ? model.label.replace(/ \([A-Z0-9]+\)$/, "") : "Выбрать модель";
   elements.precision.textContent = data.ready ? model.precision.toUpperCase() : "";
   elements.transfer.hidden = !transfer;
   if (transfer) {
@@ -478,7 +478,7 @@ function applyHealth(data) {
   }
   modelError(data.model_error);
   if (!data.busy && previous?.loading && data.ready && !data.model_error) {
-    version = model.id.split("-")[1];
+    version = model.version;
     selectedModel = model.id;
     choices.set(model.id,model.precision);
     if (!elements.models.hidden && previous.transfer?.activate && previous.transfer.id===model.id &&

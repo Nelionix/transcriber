@@ -2,14 +2,14 @@
 
 # Transcriber
 
-**Локальная расшифровка русской речи с GigaAM v3 и v4**
+**Локальная расшифровка речи с GigaAM v3, v4 и Telegram TinyASR**
 
 [![v2.0.0 Preview](https://img.shields.io/badge/Preview-v2.0.0-383733?style=flat-square)](https://github.com/Nelionix/transcriber/releases/tag/v2.0.0)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![ONNX Runtime на CPU](https://img.shields.io/badge/ONNX_Runtime-CPU-334155?style=flat-square)
 [![Лицензия](https://img.shields.io/badge/License-AGPL--3.0--only-383733?style=flat-square)](LICENSE)
 
-[Windows](#windows-x64) · [Android](#android-arm64) · [Быстрый старт](#быстрый-старт) · [Скриншоты](#скриншоты) · [Редактор](#редактор-и-корректура) · [Команды](#в-терминале) · [Модели](#выбор-модели) · [AI-ассистент](#локальный-ai-ассистент) · [API](#api)
+[Windows](#windows-x64) · [Android](#android-arm64) · [Быстрый старт](#быстрый-старт) · [Скриншоты](#скриншоты) · [Редактор](#редактор-и-корректура) · [Команды](#в-терминале) · [Модели](#выбор-модели) · [TinyASR](#tinyasr) · [AI-ассистент](#локальный-ai-ассистент) · [API](#api)
 
 </div>
 
@@ -17,6 +17,8 @@
 
 В настольной версии доступны WebUI и командная строка. Приложение Android распознаёт речь на самом телефоне и сохраняет TXT. После загрузки весов можно работать без интернета. Для резюме и чата по записи подключается отдельная локальная языковая модель.
 
+> **В ветке main** доступен [TinyASR](#tinyasr) для Windows, WebUI, CLI и Android. Для этой функции используйте исходники из `main` или собранные из них приложения.
+>
 > **[v2.0.0 Preview](https://github.com/Nelionix/transcriber/releases/tag/v2.0.0)** — предварительная версия для Windows x64 и Android ARM64. Модели загружаются отдельно по кнопке **Скачать**. Для работы без сети их можно перенести с другого устройства.
 
 ![Редактор Transcriber с подсветкой текущего слова, закладкой и комментарием](assets/screenshots/result.png)
@@ -45,18 +47,20 @@
 
 Установленная версия хранит модели, расшифровки и профиль окна Edge в `%LOCALAPPDATA%\Transcriber`. Они сохраняются при удалении программы. У Portable это папка `Workspace` рядом с программой. Прежде чем передавать дистрибутив, убедитесь, что в нём нет личных данных.
 
-**Автономный комплект.** Один раз подготовьте нужную модель и детекторы на подключённой машине. В свежую распакованную Portable скопируйте только выбранный каталог модели, `last-model.json`, `vad-silero` и, если нужны говорящие, `diarization` в `Workspace/models`. Перенесите папку целиком и выберите локальный режим. Публичные дистрибутивы не содержат веса. Учитывайте лицензии моделей.
+**Автономный комплект.** Один раз подготовьте нужную модель и детекторы на подключённой машине. В свежую распакованную Portable скопируйте выбранный каталог модели (для TinyASR — `tinyasr`), `last-model.json`, `vad-silero` и, если нужны говорящие, `diarization` в `Workspace/models`. Перенесите папку целиком и выберите локальный режим. Публичные дистрибутивы не содержат веса. Учитывайте лицензии моделей.
 
 ## Android ARM64
 
-Для Android 8.0 и новее на ARM64. Распознавание выполняется на процессоре телефона через ONNX Runtime. Компьютер и сервер Transcriber не требуются.
+Для Android 8.0 и новее на ARM64. GigaAM использует ONNX Runtime, TinyASR — нативный движок на Rust. Оба работают на процессоре телефона. Компьютер и сервер Transcriber не требуются.
 
 1. Установите APK. Сборка с суффиксом `debug` подписана тестовым ключом. Для смены подписи понадобится удалить прежнее приложение. Заранее сохраните важные записи и текст.
-2. Откройте **Настройки** или нажмите **Выбрать модель**. Отметьте **GigaAM v4 E2E CTC INT8** (250 МБ) или **v3 E2E CTC INT8** (225 МБ). Только после нажатия **Скачать** приложение запросит веса и словарь у istupakov на Hugging Face. Файлы проверяются по SHA-256. После успешной проверки запуска выбор сохраняется.
+2. Откройте **Настройки** или нажмите **Выбрать модель**. Отметьте GigaAM v4 E2E CTC INT8 (250 МБ), v3 E2E CTC INT8 (225 МБ) или **TinyASR**. Для TinyASR укажите язык записи. Нажмите **Скачать**. Приложение получает файлы с Hugging Face от istupakov для GigaAM или от TelegramMessenger для TinyASR. Выбор сохраняется после проверки SHA-256 и пробного запуска.
 3. Откройте файл кнопкой с папкой или нажмите красный круг для записи с микрофона. Квадрат останавливает запись, треугольник включает воспроизведение. Передвиньте ползунок для перемотки. Кнопка закладки ставит метку, по которой можно вернуться к выбранному моменту.
 4. Нажмите **Расшифровать**. Каналы сводятся в моно, текст появляется фрагментами до 20 секунд с метками времени. Поддержка кодека зависит от Android. Экспортируйте результат кнопкой **Сохранить текст**. Чтобы оставить запись с микрофона, нажмите **Сохранить M4A** до выхода из приложения или открытия другого файла.
 
-**Без сети.** Перенесите на телефон одну пару файлов из [репозитория v4](https://huggingface.co/istupakov/gigaam-v4-onnx/tree/ca06ac6f19de8e321a12e6a7804fc0975a04d293) (`v4_ctc.int8.onnx`, `v4_ctc_e2e_vocab.txt`) или [репозитория v3](https://huggingface.co/istupakov/gigaam-v3-onnx/tree/7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2) (`v3_e2e_ctc.int8.onnx`, `v3_e2e_ctc_vocab.txt`). В настройках нажмите **Импортировать с устройства**. Можно выбрать сразу оба файла или импортировать их по очереди.
+**Импорт TinyASR без сети.** Скопируйте из [официального каталога](https://huggingface.co/TelegramMessenger/TinyASR/tree/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models) языковой пакет (например, `en-ru-uk.tzf.gz`) и `silero_vad.onnx.gz`. Оставьте оба файла сжатыми. Выберите язык в настройках и нажмите **Импортировать с устройства**.
+
+**Импорт GigaAM без сети.** Перенесите на телефон одну пару файлов из [репозитория v4](https://huggingface.co/istupakov/gigaam-v4-onnx/tree/ca06ac6f19de8e321a12e6a7804fc0975a04d293) (`v4_ctc.int8.onnx`, `v4_ctc_e2e_vocab.txt`) или [репозитория v3](https://huggingface.co/istupakov/gigaam-v3-onnx/tree/7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2) (`v3_e2e_ctc.int8.onnx`, `v3_e2e_ctc_vocab.txt`). В настройках нажмите **Импортировать с устройства**. Можно выбрать сразу оба файла или импортировать их по очереди.
 
 **Конфиденциальность.** Сетевое разрешение `INTERNET` используется для загрузки моделей. Записи и текст обрабатываются локально. Доступ к микрофону запрашивается при нажатии на запись. Если свернуть приложение, запись остановится. До сохранения аудио находится во временной папке приложения, текст хранится в памяти. Системное резервное копирование отключено. При экспорте учитывайте настройки синхронизации выбранного хранилища.
 
@@ -69,7 +73,9 @@
 | Платформа | Дополнительные инструменты | Команда |
 | --- | --- | --- |
 | Windows x64 | NSIS 3 с `makensis` в PATH | `uv run --locked python platform/windows/build.py` |
-| Android ARM64 | Linux, JDK 17, Android SDK Platform 35 и Build Tools 35.0.0, переменная `ANDROID_HOME` | `uv run --locked python platform/android/build.py` |
+| Android ARM64 | Linux x64, JDK 17+, Android SDK Platform 35 и Build Tools 35.0.0 (`ANDROID_HOME`), NDK r28c (`ANDROID_NDK_HOME`), Rust 1.94 с целью `aarch64-linux-android` | `uv run --locked python platform/android/build.py` |
+
+Для нативного движка Android установите цель командой `rustup target add aarch64-linux-android`. Сборщик загружает исходники TinyASR из закреплённого коммита, проверяет SHA-256 и собирает библиотеку для ARM64. Веса в APK не входят.
 
 Для подписи Android своим ключом передайте `ANDROID_KEYSTORE` и `KS_PASS` через окружение. Без них сборщик создаёт локальный тестовый ключ в `dist`. Не публикуйте ключи. Для Windows исходники поставляемой [сборки FFmpeg от Gyan](https://www.gyan.dev/ffmpeg/builds/) доступны в [FFmpeg](https://github.com/FFmpeg/FFmpeg/commit/74e4393595). Сведения о компонентах и параметры сборки находятся в `runtime/ffmpeg-README.txt`.
 
@@ -85,10 +91,10 @@ ffmpeg -version
 ffprobe -version
 ```
 
-**2. Получите проект.** Распакуйте [архив исходников v2.0.0 Preview](https://github.com/Nelionix/transcriber/archive/refs/tags/v2.0.0.zip) и откройте папку с `pyproject.toml`. Если используете Git, выполните две команды.
+**2. Получите проект.** Распакуйте [исходники ветки main](https://github.com/Nelionix/transcriber/archive/refs/heads/main.zip) и откройте папку с `pyproject.toml`. Если используете Git, выполните две команды.
 
 ```sh
-git clone --branch v2.0.0 https://github.com/Nelionix/transcriber.git
+git clone --branch main https://github.com/Nelionix/transcriber.git
 cd transcriber
 ```
 
@@ -302,7 +308,32 @@ uv run --locked transcriber serve --threads 2 --max-pcm-mib 32 --chunk-seconds 1
 
 ## Выбор модели
 
-В разделе **Модели** выберите GigaAM v3 или v4, вариант распознавания и точность весов. До нажатия **Скачать** приложение покажет объём загрузки. В основной набор входит Silero VAD. Для разделения голосов и дополнительного детектора есть отдельные флажки. Установленные сборки отмечены надписью **На диске**. **Использовать** запускает локальную модель. Если переключение не удалось, продолжает работать прежняя модель.
+В разделе **Модели** выберите GigaAM v3, GigaAM v4 или TinyASR. Для GigaAM укажите вариант и точность весов, для TinyASR — язык записи. До нажатия **Скачать** приложение покажет объём загрузки. В основной набор входит Silero VAD. Разделение голосов включается отдельно. Второй детектор доступен для GigaAM. Установленные сборки отмечены надписью **На диске**. **Использовать** запускает локальную модель. Если переключение не удалось, продолжает работать прежняя модель.
+
+### TinyASR
+
+В каталоге доступны **38 пакетов INT4** от [TelegramMessenger](https://huggingface.co/TelegramMessenger/TinyASR) и 96 вариантов выбора языка, диалекта и письменности. Укажите один язык на запись. Автоопределения языка нет.
+
+| Язык | Идентификатор | Файл |
+| --- | --- | --- |
+| Русский | `tinyasr-ru` | `en-ru-uk.tzf.gz` |
+| Английский | `tinyasr-en` | `en-ru-uk.tzf.gz` |
+| Украинский | `tinyasr-uk` | `en-ru-uk.tzf.gz` |
+| Немецкий | `tinyasr-de` | `fr-de.tzf.gz` |
+| Французский | `tinyasr-fr` | `fr-de.tzf.gz` |
+
+Русский, английский и украинский используют один файл на 33,4 МБ. При смене языка внутри пакета достаточно нажать **Использовать**. В Windows и WebUI при первой загрузке также понадобятся [движок WebAssembly](https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b/web) с GitHub и Silero VAD. Для чистой установки это около 36,5 МБ вместе с русским пакетом. При распознавании движок работает локально через Wasmtime на CPU. Для TinyASR доступны `--device cpu` и `--device auto`.
+
+```sh
+uv run --locked transcriber models list
+uv run --locked transcriber models download tinyasr-ru
+uv run --locked transcriber models use tinyasr-ru
+uv run --locked transcriber files --offline --no-speakers --model tinyasr-ru "запись.m4a"
+```
+
+Команда `models download` проверяет SHA-256 и сохраняет файлы без переключения модели. Для переноса на другой компьютер скопируйте каталоги `models/tinyasr` и `models/vad-silero`, затем выполните `models use` для нужного языка.
+
+### GigaAM
 
 | Вариант | Что выдаёт |
 | --- | --- |
@@ -329,13 +360,13 @@ uv run --locked transcriber models download gigaam-v4-e2e-rnnt --precision int8
 uv run --locked transcriber models use gigaam-v4-e2e-rnnt --precision int8
 ```
 
-CLI и WebUI из одной рабочей папки используют `models/last-model.json`. Выбор сохраняется после успешного запуска модели в WebUI, команды `models use` или распознавания через `files`. При явном `--model` без `--precision` используется FP32. Чтобы сменить модель на работающем сервере, откройте каталог в браузере или перезапустите сервер после выбора через CLI.
+CLI и WebUI из одной рабочей папки используют `models/last-model.json`. Выбор сохраняется после успешного запуска модели в WebUI, команды `models use` или распознавания через `files`. При явном `--model` без `--precision` используется FP32 для GigaAM и INT4 для TinyASR. Чтобы сменить модель на работающем сервере, откройте каталог в браузере или перезапустите сервер после выбора через CLI.
 
 Исходные модели выпускает [команда GigaAM](https://github.com/salute-developers/GigaAM). Transcriber использует ONNX-сборки автора [onnx-asr](https://github.com/istupakov/onnx-asr) из репозиториев [istupakov/gigaam-v3-onnx](https://huggingface.co/istupakov/gigaam-v3-onnx/tree/7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2) и [istupakov/gigaam-v4-onnx](https://huggingface.co/istupakov/gigaam-v4-onnx/tree/ca06ac6f19de8e321a12e6a7804fc0975a04d293). Ревизии, размеры и SHA-256 закреплены в [weights.json](transcriber/weights.json). При загрузке приложение проверяет файлы. Для восстановления повреждённых весов повторите команду скачивания. Детектор речи и разделение говорящих используют отдельные веса.
 
 ## Вычисления и память
 
-`serve`, `files` и `benchmark` принимают `--threads`, `--device cpu|auto|cuda|directml` и `--memory-mib`. Стандартная установка использует CPU и до четырёх потоков с учётом доступных ядер. `auto` проверяет CUDA, DirectML и CPU на секунде тишины. Явный выбор ускорителя прерывает загрузку, если провайдер не активировался. Отдельные операции могут остаться на CPU.
+`serve`, `files` и `benchmark` принимают `--threads`, `--device cpu|auto|cuda|directml` и `--memory-mib`. Для GigaAM стандартная установка использует CPU и до четырёх потоков с учётом доступных ядер. `auto` проверяет CUDA, DirectML и CPU на секунде тишины. Явный выбор ускорителя прерывает загрузку, если провайдер не активировался. Отдельные операции могут остаться на CPU.
 
 **Экспериментально.** Для NVIDIA нужны совместимые CUDA и cuDNN, для DirectML — Windows. Создайте отдельное окружение, выполните `uv sync --locked`, затем `uv pip uninstall onnxruntime` и `uv pip install onnxruntime-gpu` либо `uv pip install onnxruntime-directml`. Запускайте `uv run --no-sync transcriber serve --device auto`. Обычная синхронизация может вернуть CPU-сборку. Проверяйте скорость на своих данных через `benchmark`, особенно с INT8.
 
@@ -467,7 +498,7 @@ curl -fsS "$base/api/audio?full=true" -F 'file=@interview.m4a' -F 'sound={"profi
 | GET | `/api/ready` | Готовность модели к распознаванию |
 | GET | `/api/health` | Версия, активная модель, лимиты, состояние сервера и ход загрузки |
 | GET | `/api/models` | Каталог, размеры, точность, наличие файлов и источники |
-| POST | `/api/models/{model}/{precision}` | Активировать локальную сборку. Для явной загрузки и запуска добавьте `?download=true`. Параметры `speakers=true` и `extra_vad=true` добавляют разделение голосов и второй детектор. Для загрузки весов без активации используйте `?activate=false` |
+| POST | `/api/models/{model}/{precision}` | Активировать локальную сборку. Для явной загрузки и запуска добавьте `?download=true`. Параметр `speakers=true` добавляет разделение голосов, `extra_vad=true` — второй детектор для GigaAM. Пример для TinyASR — `/api/models/tinyasr-ru/int4?download=true`. Для загрузки весов без активации используйте `?activate=false` |
 | POST | `/api/audio` | Диагностика и два фрагмента WAV в Base64. Параметр `full` по умолчанию выключен |
 | POST | `/api/transcriptions` | Принять запись и вернуть идентификатор |
 | GET | `/api/transcriptions/{id}` | Статус, прогресс, количество готовых и восстановленных блоков, оценка времени и результат |
@@ -495,4 +526,4 @@ curl -fsS "$base/api/audio?full=true" -F 'file=@interview.m4a' -F 'sound={"profi
 
 ## Лицензия
 
-Код Transcriber распространяется по [GNU Affero General Public License версии 3](LICENSE) (`AGPL-3.0-only`). Для скачиваемых моделей действуют условия их правообладателей. Шрифт Manrope поставляется по [SIL Open Font License 1.1](transcriber/static/Manrope-OFL.txt).
+Код Transcriber распространяется по [GNU Affero General Public License версии 3](LICENSE) (`AGPL-3.0-only`). Для скачиваемых моделей действуют условия их правообладателей. [Движок TinyASR](https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b) и [его модели](https://huggingface.co/TelegramMessenger/TinyASR#license) распространяются по GPL-3.0-or-later. Шрифт Manrope поставляется по [SIL Open Font License 1.1](transcriber/static/Manrope-OFL.txt).

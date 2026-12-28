@@ -1,4 +1,4 @@
-"""Движок распознавания: кеш сессий ASR и VAD поверх onnx-asr."""
+"""Движок распознавания: GigaAM (onnx-asr) и TinyASR (WebAssembly)."""
 
 from __future__ import annotations
 
@@ -188,6 +188,13 @@ class Engine:
         logger.info(
             "Загрузка модели распознавания: %s (%s)", self._settings.model, self._settings.precision
         )
+        if self._settings.model.startswith("tinyasr-"):
+            if self._settings.device not in ("auto", "cpu"):
+                raise EngineError("Для TinyASR выберите --device cpu или auto")
+            asr = self._get_asr(self._settings.model, self._settings.precision)
+            asr.recognize(np.zeros(self._settings.sample_rate, dtype=np.float32))
+            return
+
         import onnxruntime as rt
 
         devices = {
@@ -220,11 +227,19 @@ class Engine:
         key = (model, precision)
         if key in self._asr:
             return self._asr[key]
-        import onnx_asr
 
         path = catalog.ensure_weights(
             replace(self._settings, model=model, precision=precision, offline=True), self.progress
         )
+        entry = catalog.selected(model, precision)
+        if entry.version == "tinyasr":
+            from .tinyasr import TinyASR
+
+            vad = catalog.ensure_detector(replace(self._settings, offline=True), "silero-vad")
+            self._asr[key] = TinyASR(path, entry, vad / "silero_vad.onnx")
+            return self._asr[key]
+        import onnx_asr
+
         sess = _session_options(self._settings.threads or 1)
         providers = ["CPUExecutionProvider"]
         if self.device == "directml":
@@ -282,8 +297,13 @@ class Engine:
                 raise EngineError("Достигнут порог памяти --memory-mib")
         vad_id = vad if vad is not None else self._settings.vad
         model = self._get_asr(self._settings.model, self._settings.precision)
-        vad_instance = self._get_vad(vad_id)
         try:
+            if self._settings.model.startswith("tinyasr-"):
+                if vad_id != "silero-vad":
+                    raise EngineError("TinyASR использует Silero VAD")
+                yield from model.segments(waveform, sample_rate)
+                return
+            vad_instance = self._get_vad(vad_id)
             if hasattr(model, "with_timestamps"):
                 model = model.with_timestamps()
             pipeline = model.with_vad(

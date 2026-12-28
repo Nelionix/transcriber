@@ -28,6 +28,8 @@ public final class MainActivity extends Activity implements Transport.Listener {
     private Transport transport;
     private boolean busy,catalog,dark,dirty;
     private Models.Model damaged;
+    private Models.Model tinyChoice=TinyCatalog.LANGUAGES[0];
+    private Button language;
     private int paper,ink,muted,red;
     private LinearLayout layout;
     private TapeView tape;
@@ -101,6 +103,7 @@ public final class MainActivity extends Activity implements Transport.Listener {
         if(choice==null) for(Models.Model item:Models.ALL) {
             if(store.installed(item)) { choice=item;break; }
         }
+        if(choice!=null&&choice.language!=null) tinyChoice=choice;
         build();
     }
     @Override public void onConfigurationChanged(Configuration config) {
@@ -168,7 +171,7 @@ public final class MainActivity extends Activity implements Transport.Listener {
         layout.addView(progress);
         cancel=action(layout,"Отменить",false,v->interrupt());
         if(catalog) {
-            label("Источник — istupakov на Hugging Face. Проверяем файлы по SHA-256. Для работы без сети можно импортировать веса и словарь.",14,muted);
+            label("GigaAM от istupakov и TinyASR от TelegramMessenger на Hugging Face. Проверка SHA-256. Для импорта TinyASR выберите язык и добавьте пакет .tzf.gz и silero_vad.onnx.gz.",14,muted);
             open=null;
             save=action(layout,"Импортировать с устройства",false,v->choose(IMPORT));
             appearance();
@@ -232,7 +235,7 @@ public final class MainActivity extends Activity implements Transport.Listener {
         });
         marker=action(layout,"",false,v->transport.seek(transport.mark));
         marker.setTextColor(red);
-        if(model!=null) label(model.title()+"   ·   INT8",14,muted);
+        if(model!=null) label(model.title(),14,muted);
         main=action(layout,"",true,v->{
             if(model==null) { catalog=true; message=""; build(); }
             else if(transport.clip==null) choose(AUDIO);
@@ -244,10 +247,10 @@ public final class MainActivity extends Activity implements Transport.Listener {
         label("Распознавание на телефоне",21,ink).setTypeface(Typeface.DEFAULT_BOLD);
         options=new RadioGroup(this);
         layout.addView(options);
-        for(Models.Model item:Models.ALL) {
+        for(Models.Model item:new Models.Model[]{Models.GIGA[0],Models.GIGA[1],tinyChoice}) {
             RadioButton radio=new RadioButton(this);
             radio.setId(View.generateViewId());
-            radio.setText(item.title()+"   ·   INT8\n"+(item==damaged?"Требуется повторная загрузка":item==model?"Используется":store.installed(item)?"На устройстве":
+            radio.setText(item.title()+"\n"+(item==damaged?"Требуется повторная загрузка":item==model?"Используется":store.installed(item)?"На устройстве":
                 Math.round(item.bytes()/1e6)+" МБ"));
             radio.setTextColor(ink);
             radio.setTextSize(16);
@@ -257,6 +260,22 @@ public final class MainActivity extends Activity implements Transport.Listener {
             options.addView(radio,new RadioGroup.LayoutParams(FULL,AUTO));
             if(item==choice) options.check(radio.getId());
         }
+        language=action(layout,"Язык TinyASR · "+tinyChoice.label,false,v->{
+            String[] labels=new String[TinyCatalog.LANGUAGES.length];
+            int checked=0;
+            for(int i=0;i<labels.length;i++) {
+                Models.Model item=TinyCatalog.LANGUAGES[i];
+                labels[i]=item.label+(store.installed(item)?" · На устройстве":"");
+                if(item==tinyChoice) checked=i;
+            }
+            new AlertDialog.Builder(this).setTitle("Язык записи")
+                .setSingleChoiceItems(labels,checked,(dialog,index)->{
+                    choice=tinyChoice=TinyCatalog.LANGUAGES[index];
+                    dialog.dismiss();
+                    message="";
+                    build();
+                }).show();
+        });
         main=action(layout,"",true,v->{
             if(choice==model && model!=null) { catalog=false;message="";build(); }
             else install(choice,choice==damaged||!store.installed(choice));
@@ -280,6 +299,7 @@ public final class MainActivity extends Activity implements Transport.Listener {
         progress.setVisibility(busy?View.VISIBLE:View.GONE);
         enable(save,!busy&&!live);
         if(catalog) {
+            enable(language,!busy);
             for(int i=0;i<options.getChildCount();i++) enable(options.getChildAt(i),!busy);
             main.setText(choice==null||choice==damaged||!store.installed(choice)?"Скачать":choice==model?"К записи":"Использовать");
             enable(main,choice!=null&&!busy);
@@ -353,7 +373,7 @@ public final class MainActivity extends Activity implements Transport.Listener {
             return data.toByteArray();
         }
     }
-    private Recognizer engine(Models.Model item) throws Exception {
+    private SpeechEngine engine(Models.Model item) throws Exception {
         try { store.verify(item); }
         catch(IOException error) {
             if("SHA-256".equals(error.getMessage())) runOnUiThread(()->{
@@ -362,7 +382,9 @@ public final class MainActivity extends Activity implements Transport.Listener {
             });
             throw error;
         }
-        return new Recognizer(store.path(item.weights).toString(),graph(),Files.readAllLines(store.path(item.vocabulary)));
+        String weights=store.path(item.weights).toString();
+        if(item.language!=null) return new TinyASR(weights,store.path(item.companion).toString(),item.language);
+        return new Recognizer(weights,graph(),Files.readAllLines(store.path(item.companion)));
     }
     private void interrupt() {
         cancelled=true;
@@ -394,11 +416,13 @@ public final class MainActivity extends Activity implements Transport.Listener {
         });
     }
     private String activate(Models.Model item) throws Exception {
-        if(!store.installed(item)) return "Добавьте второй файл этой модели — веса или словарь.";
-        try(Recognizer engine=engine(item)) { engine.recognize(new float[16000]); }
+        if(item==null) return "Детектор сохранён. Выберите язык и добавьте пакет TinyASR.";
+        if(!store.installed(item)) return item.language==null?"Добавьте веса и словарь одной модели.":"Добавьте пакет TinyASR и silero_vad.onnx.gz.";
+        try(SpeechEngine engine=engine(item)) { engine.recognize(new float[16000]); }
         runOnUiThread(()->{
             if(isDestroyed()||cancelled) return;
             if(damaged==item) damaged=null;
+            if(item.language!=null) tinyChoice=item;
             model=choice=item;
             prefs.edit().putString("model",item.version).apply();
             catalog=false;
@@ -422,7 +446,10 @@ public final class MainActivity extends Activity implements Transport.Listener {
     private Models.Model importFile(Uri uri) throws Exception {
         if(!"content".equals(uri.getScheme())) throw new IOException();
         try(InputStream in=getContentResolver().openInputStream(uri)) {
-            return store.install(in,null,0,0,null);
+            Models.Model imported=store.install(in,null,0,0,null);
+            if(imported==null) return null;
+            if(imported.weights.name.equals(tinyChoice.weights.name)) return tinyChoice;
+            return imported;
         }
     }
     private void recognize() {
@@ -432,7 +459,7 @@ public final class MainActivity extends Activity implements Transport.Listener {
         Models.Model item=model;
         submit("Распознаём на устройстве…","Проверьте кодек и свободную память. Попробуйте M4A (AAC) или WAV.",()->{
             boolean[] found={false};
-            try(Recognizer engine=engine(item)) {
+            try(SpeechEngine engine=engine(item)) {
                 new Audio(engine,part->{
                     found[0]=true;
                     runOnUiThread(()->{
@@ -452,11 +479,17 @@ public final class MainActivity extends Activity implements Transport.Listener {
         if(result!=RESULT_OK || data==null) return;
         Uri uri=data.getData();
         if(code==IMPORT) {
-            submit("Проверяем файлы…","Выберите веса и словарь одной модели GigaAM E2E CTC INT8.",()->{
+            submit("Проверяем файлы…","Выберите файлы одной модели GigaAM или TinyASR.",()->{
                 ClipData files=data.getClipData();
-                if(files==null) return activate(importFile(uri));
+                if(files==null) {
+                    Models.Model single=importFile(uri);
+                    return activate(single==null&&store.installed(tinyChoice)?tinyChoice:single);
+                }
                 Models.Model last=null;
-                for(int i=0;i<files.getItemCount();i++) last=importFile(files.getItemAt(i).getUri());
+                for(int i=0;i<files.getItemCount();i++) {
+                    Models.Model part=importFile(files.getItemAt(i).getUri());
+                    if(part!=null) last=part;
+                }
                 return activate(last);
             });
         } else if(uri==null||!"content".equals(uri.getScheme())) {

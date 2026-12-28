@@ -180,6 +180,8 @@ progress { accent-color: var(--accent); display: block; width: 100%; height: var
 .segmented button { background: transparent; border: var(--line) solid transparent; color: var(--secondary); border-radius: var(--radius-sm); }
 .segmented [aria-pressed="true"] { background: var(--surface); color: var(--accent); border-color: var(--stroke); }
 .catalog section { min-width: 0; }
+#tiny-language { display: block; width: 100%; margin-block: var(--s3); }
+#tiny-picker { padding-bottom: var(--s4); border-bottom: var(--line) solid var(--stroke); }
 #model-list, #weight-options { border-bottom: var(--line) solid var(--stroke); }
 .model-row, #weight-options label, #dependencies label {
   display: grid;
@@ -262,7 +264,8 @@ textarea { width: 100%; resize: vertical; font: inherit; margin-top: var(--s3); 
   .model-row small { font-size: var(--label); }
   .catalog section:first-child { display: contents; }
   .source-note { order: 3; margin-top: 0; }
-  .segmented, .segmented button { flex: 1; }
+  .segmented { width: 100%; }
+  .segmented button { flex: 1; padding-inline: var(--s1); }
   button, .button, select, .settings { font-size: var(--small); }
 }
 @media (max-width: 23rem) {

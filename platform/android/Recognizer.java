@@ -3,7 +3,7 @@ package io.github.nelionix.transcriber;
 import ai.onnxruntime.*;
 import java.util.*;
 
-final class Recognizer implements AutoCloseable {
+final class Recognizer implements SpeechEngine {
     private final OrtEnvironment env = OrtEnvironment.getEnvironment();
     private final OrtSession features, model;
     private final String[] vocabulary;
@@ -29,7 +29,7 @@ final class Recognizer implements AutoCloseable {
         }
     }
 
-    String recognize(float[] pcm) throws OrtException {
+    @Override public String recognize(float[] pcm) throws OrtException {
         try (OnnxTensor wave = OnnxTensor.createTensor(env, new float[][]{pcm});
              OnnxTensor lengths = OnnxTensor.createTensor(env, new long[]{pcm.length})) {
             Map<String,OnnxTensor> in = new HashMap<>();

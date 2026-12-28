@@ -1,13 +1,14 @@
 [project]
 name = "transcriber"
 version = "2.0.0"
-description = "Локальная транскрибация русской речи в Markdown при помощи GigaAM v3 и v4 ONNX"
+description = "Локальная транскрибация речи с GigaAM и TinyASR"
 requires-python = ">=3.11"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
 dependencies = [
     "onnx-asr[cpu,hub]>=0.13,<0.14",
     "numpy",
+    "wasmtime>=40,<52",
     "psutil>=6,<8",
     "sherpa-onnx>=2.0,<3",
     "fastapi>=0.115",

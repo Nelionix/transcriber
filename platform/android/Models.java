@@ -7,7 +7,7 @@ import java.security.*;
 import java.util.*;
 import javax.net.ssl.HttpsURLConnection;
 
-/** Only URLs from the pinned onnx-asr catalogue can enter the network path. */
+/** Only URLs from the pinned model catalogue can enter the network path. */
 final class Models {
     static final class Part {
         final String name, hash;
@@ -18,18 +18,27 @@ final class Models {
     }
 
     static final class Model {
-        final String version, url;
-        final Part weights, vocabulary;
-        Model(String version,String revision,Part weights,Part vocabulary) {
+        final String version, url, language, label;
+        final Part weights, companion;
+        Model(String version,String revision,Part weights,Part companion) {
             this.version=version;
+            this.language=null;
+            this.label="GigaAM "+version+" E2E CTC   ·   INT8";
             this.url="https://huggingface.co/istupakov/gigaam-"+version+"-onnx/resolve/"+revision+"/";
-            this.weights=weights; this.vocabulary=vocabulary;
+            this.weights=weights; this.companion=companion;
         }
-        String title() { return "GigaAM "+version+" E2E CTC"; }
-        int bytes() { return weights.size+vocabulary.size; }
+        Model(String version,String language,String label,Part weights,Part vad) {
+            this.version=version;
+            this.url=TinyCatalog.URL;
+            this.language=language;
+            this.label=label;
+            this.weights=weights; this.companion=vad;
+        }
+        String title() { return language==null?label:"TinyASR · "+label+"   ·   INT4"; }
+        int bytes() { return weights.size+companion.size; }
     }
 
-    static final Model[] ALL={
+    static final Model[] GIGA={
         new Model("v4","ca06ac6f19de8e321a12e6a7804fc0975a04d293",
             new Part("v4_ctc.int8.onnx",250327515,"a04c2a07281a90761390fba587c53770ceb8b0888fce43b3f0e1e4ddfe800190"),
             new Part("v4_ctc_e2e_vocab.txt",843,"c6a37fab667d53c37e66835c90083808daa116c3993c5e93ce518b5a3896de6e")),
@@ -37,13 +46,18 @@ final class Models {
             new Part("v3_e2e_ctc.int8.onnx",224893347,"2e3fcb7a7b66030336fd10c2fcfb033bd1dc7e1bf238fe5cfd83b1d0cfc9d28e"),
             new Part("v3_e2e_ctc_vocab.txt",2007,"142de7570b3de5b3035ce111a89c228e80e6085273731d944093ddf24fa539cd"))
     };
+    static final Model[] ALL;
+    static {
+        ALL=Arrays.copyOf(GIGA,GIGA.length+TinyCatalog.LANGUAGES.length);
+        System.arraycopy(TinyCatalog.LANGUAGES,0,ALL,GIGA.length,TinyCatalog.LANGUAGES.length);
+    }
     interface Progress { void report(int done,int total); }
     private final Path folder;
 
     Models(Path folder) { this.folder=folder; }
     Path path(Part part) { return folder.resolve(part.name); }
     private boolean present(Part p) { return path(p).toFile().length()==p.size; }
-    boolean installed(Model m) { return present(m.weights)&&present(m.vocabulary); }
+    boolean installed(Model m) { return present(m.weights)&&present(m.companion); }
 
     private static String hex(MessageDigest digest) {
         StringBuilder text=new StringBuilder();
@@ -63,7 +77,7 @@ final class Models {
         return part.hash.equals(hex(hash));
     }
     void verify(Model model) throws Exception {
-        if(!valid(model.weights)||!valid(model.vocabulary)) throw new IOException("SHA-256");
+        if(!valid(model.weights)||!valid(model.companion)) throw new IOException("SHA-256");
     }
 
     // Local imports are identified by their contents. Never trust a document's filename.
@@ -89,10 +103,11 @@ final class Models {
             }
             check();
             String digest=hex(hash);
-            for(Model model:ALL) for(Part part:new Part[]{model.weights,model.vocabulary}) {
+            for(Model model:ALL) for(Part part:new Part[]{model.weights,model.companion}) {
                 if((expected==null||expected==part)&&part.size==size&&part.hash.equals(digest)) {
                     Files.move(tmp,path(part),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
-                    return model;
+                    // Shared VAD cannot identify a language pack on its own.
+                    return part==TinyCatalog.VAD ? null : model;
                 }
             }
             throw new IOException("SHA-256");
@@ -135,7 +150,7 @@ final class Models {
     }
     void download(Model model, Progress progress) throws Exception {
         int done=0;
-        for(Part part:new Part[]{model.vocabulary,model.weights}) {
+        for(Part part:new Part[]{model.companion,model.weights}) {
             if(!valid(part)) {
                 if(folder.toFile().getUsableSpace()<part.size+1048576L) throw new IOException("space");
                 fetch(model,part,done,progress);

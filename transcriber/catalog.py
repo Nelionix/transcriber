@@ -1,4 +1,4 @@
-"""Штатные сборки GigaAM для onnx-asr. Источники и SHA-256 закреплены в weights.json."""
+"""Каталог GigaAM и TinyASR. Источники и SHA-256 закреплены в weights.json."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from .storage import save_document
 
 Progress = Callable[[int, int], None]
 _RELEASES = json.loads(Path(__file__).with_name("weights.json").read_text(encoding="utf-8"))
+_TINY = _RELEASES["tinyasr"]
 _LAST = "last-model.json"
 _TYPES = {
     "e2e-rnnt": (
@@ -40,18 +41,26 @@ class Model:
 
     @property
     def id(self) -> str:
+        if self.version == "tinyasr":
+            return f"tinyasr-{self.kind}"
         return f"gigaam-{self.version}-{self.kind}"
 
     @property
     def title(self) -> str:
+        if self.version == "tinyasr":
+            return f"TinyASR · {_TINY['languages'][self.kind][2]}"
         return f"GigaAM {self.version} {_TYPES[self.kind][0]}"
 
     @property
     def description(self) -> str:
+        if self.version == "tinyasr":
+            return f"{self.title}. INT4, локально на CPU. Пакет {self.pack}."
         return _TYPES[self.kind][1]
 
     @property
     def precisions(self) -> tuple[str, ...]:
+        if self.version == "tinyasr":
+            return ("int4",)
         return ("fp32", "fp16", "int8") if self.version == "v4" else ("fp32", "int8")
 
     @property
@@ -59,7 +68,22 @@ class Model:
         release = _RELEASES[self.version]
         return f"{release['source']}/tree/{release['revision']}"
 
+    @property
+    def language(self) -> str:
+        return str(_TINY["languages"][self.kind][0])
+
+    @property
+    def pack(self) -> str:
+        return str(_TINY["languages"][self.kind][1])
+
+    def directory(self, root: Path, precision: str) -> Path:
+        if self.version == "tinyasr":
+            return root / "tinyasr"
+        return root / f"{self.id}-{precision}"
+
     def files(self, precision: str) -> dict[str, tuple[int, str]]:
+        if self.version == "tinyasr":
+            return {self.pack: _TINY["files"][self.pack], "tinyasr.wasm": _TINY["wasm"]}
         suffix = ".onnx" if precision == "fp32" else f".{precision}.onnx"
         # v4 объединяет обе головы CTC и использует общий кодировщик RNN-T.
         if self.version == "v4":
@@ -80,7 +104,7 @@ class Model:
     def variants(self, root: Path) -> Iterator[dict[str, Any]]:
         for precision in self.precisions:
             files = self.files(precision)
-            directory = root / f"{self.id}-{precision}"
+            directory = self.directory(root, precision)
             yield {
                 "precision": precision,
                 "bytes": sum(size for size, _ in files.values()),
@@ -91,11 +115,12 @@ class Model:
 MODELS = {
     f"gigaam-{version}-{kind}": Model(version, kind) for version in ("v4", "v3") for kind in _TYPES
 }
+MODELS.update({f"tinyasr-{key}": Model("tinyasr", key) for key in _TINY["languages"]})
 
 
 def selected(model: str, precision: str) -> Model:
     if model not in MODELS:
-        raise ValueError("Неизвестная модель GigaAM")
+        raise ValueError("Неизвестная модель распознавания")
     item = MODELS[model]
     if precision not in item.precisions:
         raise ValueError(f"{item.title} не поддерживает эту точность")
@@ -136,12 +161,12 @@ def downloads_disabled() -> bool:
 
 
 def ensure_weights(settings: Settings, progress: Progress | None = None) -> Path:
-    """Проверить и при необходимости восстановить файлы до передачи в ONNX Runtime."""
+    """Проверить и при необходимости восстановить файлы до передачи движку."""
     model = selected(settings.model, settings.precision)
     files = model.files(settings.precision)
     release = _RELEASES[model.version]
-    folder = settings.models_dir / f"{model.id}-{settings.precision}"
-    return _files(folder, files, release, settings.offline, progress)
+    folder = model.directory(settings.models_dir, settings.precision)
+    return _files(folder, files, release, settings.offline or settings.private, progress)
 
 
 def detector_dir(settings: Settings, vad: str) -> Path:
@@ -162,7 +187,11 @@ def detector_ready(settings: Settings, vad: str) -> bool:
 def ensure_detector(settings: Settings, vad: str, progress: Progress | None = None) -> Path:
     release = _RELEASES[vad]
     return _files(
-        detector_dir(settings, vad), release["files"], release, settings.offline, progress
+        detector_dir(settings, vad),
+        release["files"],
+        release,
+        settings.offline or settings.private,
+        progress,
     )
 
 
@@ -186,7 +215,11 @@ def _files(
             raise ValueError(
                 f"Проверьте {name}. Скачайте модель в каталоге или через models download."
             )
-        url = f"{release['source']}/resolve/{release['revision']}/{name}"
+        if name == "tinyasr.wasm":
+            url = f"https://raw.githubusercontent.com/dkaraush/tinyasr/{release['runtime']}/web/{name}"
+        else:
+            remote = f"models/{name}" if release is _TINY else name
+            url = f"{release['source']}/resolve/{release['revision']}/{remote}"
         if progress:
             progress(done, total)
         folder.mkdir(parents=True, exist_ok=True)

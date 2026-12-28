@@ -10,14 +10,14 @@ import java.util.function.Consumer;
 final class Audio {
     private static final int RATE = 16000;
     private final float[] chunk = new float[20 * RATE];
-    private final Recognizer recognizer;
+    private final SpeechEngine recognizer;
     private final Consumer<String> result;
     private int used, quiet, step;
     private long position;
     private double sum;
     private int count;
 
-    Audio(Recognizer recognizer, Consumer<String> result) {
+    Audio(SpeechEngine recognizer, Consumer<String> result) {
         this.recognizer = recognizer;
         this.result = result;
     }

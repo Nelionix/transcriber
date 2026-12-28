@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Собрать парсер аргументов командной строки."""
     parser = argparse.ArgumentParser(
         prog="transcriber",
-        description="Транскрибация русской речи в Markdown (GigaAM v3 и v4, локально).",
+        description="Локальная транскрибация речи с GigaAM и TinyASR.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command")
@@ -187,12 +187,12 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--priority", choices=("speed", "memory", "accuracy"), default="speed")
     bench.add_argument("--start", type=float, default=0)
     bench.add_argument("--end", type=float)
-    models = subparsers.add_parser("models", help="Каталог и выбор моделей GigaAM")
+    models = subparsers.add_parser("models", help="Каталог и выбор GigaAM и TinyASR")
     actions = models.add_subparsers(dest="action")
     actions.add_parser("list", help="Показать размеры, источники и выбранную модель")
     for action, help_text in (("download", "Скачать и проверить"), ("use", "Проверить и выбрать")):
         command = actions.add_parser(action, help=help_text)
-        command.add_argument("model", choices=catalog.MODELS)
+        command.add_argument("model", choices=catalog.MODELS, metavar="MODEL")
         _add_precision(command)
         if action == "download":
             command.add_argument(
@@ -211,9 +211,9 @@ def _add_precision(parser: argparse.ArgumentParser) -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--precision",
-        choices=("fp32", "fp16", "int8"),
+        choices=("fp32", "fp16", "int8", "int4"),
         type=str.lower,
-        help="Точность весов (FP16 только для v4)",
+        help="Точность весов (INT4 для TinyASR, FP16 для GigaAM v4)",
     )
     group.add_argument(
         "--int8",
@@ -270,6 +270,7 @@ def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--model",
         choices=catalog.MODELS,
+        metavar="MODEL",
         default=None,
         help="Модель из каталога transcriber models",
     )
@@ -384,14 +385,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 mark = "*" if (item.id, precision) == (last.model, last.precision) else " "
                 status = " · на диске" if variant["installed"] else ""
                 print(f"  {mark} {precision.upper():4}  {variant['bytes'] / 1e6:.1f} МБ{status}")
-        print("* Выбрана при запуске. Сборки ONNX для onnx-asr и проверка SHA-256.")
+        print(
+            "* Выбрана при запуске. GigaAM (onnx-asr) и TinyASR (TelegramMessenger), проверка SHA-256."
+        )
         for source in dict.fromkeys(item.source for item in catalog.MODELS.values()):
             print(source)
         return _EXIT_OK
-    args.precision = args.precision or ("fp32" if args.model else last.precision)
+    args.precision = args.precision or (
+        catalog.MODELS[args.model].precisions[0] if args.model else last.precision
+    )
     args.model = args.model or last.model
     try:
         model = catalog.selected(args.model, args.precision)
+        if model.version == "tinyasr" and getattr(args, "vad", None) == "gigaam-vad":
+            raise ValueError("TinyASR использует Silero VAD")
     except ValueError as exc:
         parser.error(str(exc))
     if args.command == "models":
