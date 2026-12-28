@@ -199,7 +199,14 @@ function clearBatch() {
 
 function chooseFiles(list) {
   const files = Array.from(list || []);
-  if (!files.length || !canLeave()) return;
+  if (!files.length || isBusy(state.status)) return;
+  elements["file-input"].value = "";
+  if (!files.some(file => file.size > 0 && file.size <= state.maxBytes)) {
+    showError(files.length > 1 ? "Нет файлов подходящего размера." :
+      files[0].size ? "Файл превышает лимит сервера" : "Файл пуст");
+    return;
+  }
+  if (!canLeave()) return;
   clearBatch();
   if (files.length === 1) return setFile(files[0]);
   elements.queue.hidden = false;
@@ -262,15 +269,11 @@ function setFile(file) {
     setStatus("Дождитесь окончания транскрибации");
     return;
   }
-  releaseFile();
-  elements["file-input"].value = "";
   if (!file.size || file.size > state.maxBytes) {
     showError(!file.size ? "Файл пуст" : "Файл превышает лимит сервера");
-    elements.preview.hidden = true;
-    state.file = null;
-    updateControls("error");
     return;
   }
+  releaseFile();
   elements["file-size"].textContent = fileSize(file.size);
   state.file = file;
   elements.metrics.replaceChildren();
@@ -308,7 +311,6 @@ function startRecording() {
     return;
   }
   if (!canLeave()) return;
-  clearBatch();
   const attempt = ++state.recordingAttempt;
   hideError();
   elements["preview-audio"].pause();
@@ -339,6 +341,7 @@ function startRecording() {
       if (event.data.size > 0) { chunks.push(event.data); backupChunk(event.data); }
     };
     state.recorder.onerror = () => {
+      if (attempt !== state.recordingAttempt) return;
       ++state.recordingAttempt;
       stopRecorderTracks();
       showError("Запись прервана. Проверьте микрофон.");
@@ -346,13 +349,15 @@ function startRecording() {
     state.recorder.onstop = () => {
       if (attempt !== state.recordingAttempt) return;
       stopRecorderTracks();
-      const extension = mime && mime.includes("mp4") ? "m4a" : "webm";
+      const type = mime || chunks[0]?.type || state.recorder.mimeType;
+      const extension = /mp4/i.test(type) ? "m4a" : /ogg/i.test(type) ? "ogg" : "webm";
       const stamp = new Date();
       const pad = (n) => String(n).padStart(2, "0");
       const name = `запись-${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-`
         + `${pad(stamp.getDate())}-${pad(stamp.getHours())}-${pad(stamp.getMinutes())}-`
         + `${pad(stamp.getSeconds())}.${extension}`;
-      const blob = new Blob(chunks, { type: mime || state.recorder.mimeType });
+      const blob = new Blob(chunks, { type });
+      if (blob.size > 0 && blob.size <= state.maxBytes) clearBatch();
       setFile(new File([blob], name, { type: blob.type }));
     };
     state.recorder.start(1000);
