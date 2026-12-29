@@ -1,6 +1,7 @@
 "use strict";
 
 const sealId = "__vault__";
+const voiceId = ":voice-profiles:";
 let masterKey, seal, locked = false, idleAt = 0;
 const utf = new TextEncoder();
 const vaultLocked = () => locked;
@@ -48,7 +49,7 @@ function reportVault(msg) {ui["vault-info"].textContent=msg;}
 const setting = key => "transcriber.vault." + key;
 async function syncSeal() {
   const saved=await rawStore("get",sealId);
-  if(saved?.salt!==seal?.salt) masterKey=null;
+  if(saved?.salt!==seal?.salt) { masterKey=null; clearProfiles(); }
   seal=saved;
   locked=!!seal && !masterKey;
   if(locked) {
@@ -62,6 +63,7 @@ class DocumentConflict extends Error {}
 function changeDocument(id, change) {
   return serialized(async()=>{
     await syncSeal();
+    if(id===voiceId || id===sealId) throw Error();
     const row=await rawStore("get",id);
     const current=row && (seal ? await decryptItem(masterKey,row) : row);
     const item=change(current);
@@ -77,7 +79,7 @@ function library(method,value) {
     const items=[];
     const days=Number(localStorage.getItem(setting("days")));
     for(const row of rows) {
-      if(!row || row.id===sealId) continue;
+      if(!row || row.id===sealId || row.id===voiceId) continue;
       const item=seal ? await decryptItem(masterKey,row) : row;
       if(days>0 && Date.now()-item.date>days*86400000) await rawStore("delete",row.id);
       else items.push(item);
@@ -137,7 +139,7 @@ ui.backup.onclick=async()=>{
     await serialized(async()=>{
       await syncSeal();
       if(!masterKey) throw Error();
-      saveBlob(new Blob([JSON.stringify(await rawStore("getAll"))]),"Transcriber.vault");
+      saveBlob(new Blob([JSON.stringify((await rawStore("getAll")).filter(row=>row.id!==voiceId))]),"Transcriber.vault");
     });
   } catch {reportVault("Сначала защитите или откройте библиотеку.");}
 };
@@ -146,6 +148,7 @@ async function lockLibrary() {
   await serialized(async()=>{
     locked=true;
     resetAssistant();
+    clearProfiles();
     masterKey=null;
     ui.library.replaceChildren();
     ui.master.value="";
@@ -162,9 +165,11 @@ async function lockLibrary() {
 }
 ui.lock.onclick=lockLibrary;
 ui.erase.onclick=async()=>{
-  if(!canLeave() || !confirm("Удалить всю библиотеку браузера, словарь, настройки и шаблоны? Удаление необратимо.")) return;
+  if(!canLeave() || !confirm("Удалить всю библиотеку браузера, голосовые профили, словарь, настройки и шаблоны? Удаление необратимо.")) return;
   await serialized(async()=>{
     await replaceLibrary([]);
+    clearProfiles();
+    updates?.postMessage({voices:true});
     await storeAudio("clear");
     for(const area of [sessionStorage,localStorage]) {
       for(const key of Object.keys(area)) if(key.startsWith("transcriber.")) area.removeItem(key);

@@ -18,6 +18,7 @@ import tempfile
 import threading
 import urllib.request
 from bisect import bisect_left, bisect_right
+from collections.abc import Iterable
 from functools import lru_cache
 from itertools import accumulate
 from typing import Any
@@ -57,6 +58,29 @@ class SpeakerTurn:
     start: float
     end: float
     speaker: int
+
+
+def overlap_intervals(turns: Iterable[SpeakerTurn | Segment]) -> list[tuple[float, float]]:
+    """Union of spans with at least two distinct active speakers (200 ms minimum)."""
+    events = []
+    for turn in turns:
+        if turn.speaker and turn.end > turn.start:
+            events.append((turn.start, turn.speaker, 1))
+            events.append((turn.end, turn.speaker, -1))
+    active: dict[int, int] = {}
+    spans: list[tuple[float, float]] = []
+    previous = 0.0
+    for instant, speaker, delta in sorted(events):
+        if instant > previous and len(active) >= 2:
+            if spans and spans[-1][1] == previous:
+                spans[-1] = spans[-1][0], instant
+            else:
+                spans.append((previous, instant))
+        active[speaker] = active.get(speaker, 0) + delta
+        if not active[speaker]:
+            del active[speaker]
+        previous = instant
+    return [(a, b) for a, b in spans if b - a >= 0.2 - 1e-9]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

@@ -25,6 +25,7 @@
   <script defer src="/static/text.js"></script>
   <script defer src="/static/studio.js"></script>
   <script defer src="/static/speakers.js"></script>
+  <script defer src="/static/voices.js"></script>
 </head>
 <body data-state="idle">
   <header>
@@ -261,6 +262,10 @@
             <label>Удалять после <select id="days"><option value="0">Без срока</option><option value="7">7 дней</option><option value="30">30 дней</option><option value="90">90 дней</option></select></label>
             <button id="erase">Очистить данные браузера</button>
           </div>
+          <div class="tools" id="voice-management" hidden>
+            <button id="list-voices">Показать голосовые профили</button>
+            <div class="tools" id="saved-voices" aria-live="polite"></div>
+          </div>
           <p class="hint" id="vault-info" role="status"></p>
         </details>
         <div class="tools">
@@ -349,12 +354,37 @@
             <p id="talk-stats"></p>
             <canvas id="timeline" width="1000" aria-label="Речь участников во времени"></canvas>
             <div class="tools" id="talk-list"></div>
+            <div class="tools" id="overlap-tools" hidden>
+              <label>Одновременная речь <select id="overlap-range"></select></label>
+              <button id="hear-overlap">Прослушать</button>
+            </div>
             <div class="tools" id="merge-voices">
               <select id="voice-from" aria-label="Перенести реплики"></select> в
               <select id="voice-to" aria-label="К участнику"></select>
               <button id="join-voices">Объединить участников</button>
             </div>
-            <small>Оценка по интервалам реплик. Пересечение не всегда означает перебивание.</small>
+            <p class="hint">Длительность и возможные перебивания оценены по репликам. Отметки одновременной речи относятся к исходной записи.</p>
+            <details id="voice-profiles" hidden>
+              <summary>Голосовые профили</summary>
+              <p class="hint">Откройте защищённую библиотеку и выберите фрагмент с одним голосом. Модель CAM++ обрабатывает запись на этом компьютере. Зашифрованные профили остаются в браузере до удаления и не входят в архив.</p>
+              <div class="tools">
+                <label>Участник <select id="profile-speaker"></select></label>
+                <label>Фрагмент <select id="profile-clip"></select></label>
+                <button id="hear-profile">Прослушать</button>
+              </div>
+              <div class="tools">
+                <label><input type="checkbox" id="voice-consent" autocomplete="off"> Участник согласился на эту обработку своего голоса</label>
+              </div>
+              <div class="tools">
+                <label>Имя нового профиля <input id="profile-name" maxlength="80" autocomplete="off"></label>
+                <button id="save-voice" disabled>Сохранить профиль</button>
+                <button id="match-voice" disabled>Сравнить с профилями</button>
+              </div>
+              <div class="tools">
+                <span id="profile-status" class="hint" role="status"></span>
+                <button id="apply-voice" hidden>Применить имя</button>
+              </div>
+            </details>
           </details>
           <details id="proof">
             <summary>Корректура <span id="issues"></span></summary>

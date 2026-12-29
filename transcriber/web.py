@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__, audio, catalog, diarize, markdown
+from . import __version__, audio, catalog, diarize, markdown, voices
 from .config import Settings
 from .documents import FORMATS, Document, Replacement
 from .engine import Engine
@@ -505,8 +505,19 @@ def create_app(
         finally:
             gate.release()
 
+    @app.post("/api/voice-sample")
+    async def voice_sample(request: fastapi.Request) -> fastapi.Response:
+        if settings.private or remote:
+            raise fastapi.HTTPException(403, "Голосовые профили отключены")
+        return await analyze_upload(request, voice=True)
+
     @app.post("/api/audio")
     async def inspect_audio(request: fastapi.Request, full: bool = False) -> fastapi.Response:
+        return await analyze_upload(request, full=full)
+
+    async def analyze_upload(
+        request: fastapi.Request, *, full: bool = False, voice: bool = False
+    ) -> fastapi.Response:
         if not gate.acquire(blocking=False):
             raise fastapi.HTTPException(409, "Сервер занят")
         try:
@@ -518,11 +529,24 @@ def create_app(
                         fields, _, source = await read_upload(
                             request, settings.max_upload_bytes, resources
                         )
-                    sound = audio.Sound.model_validate_json(fields.get("sound", "{}"))
+                    if voice:
+                        sample = voices.Sample.model_validate_json(fields.get("sample", ""))
+                    else:
+                        sound = audio.Sound.model_validate_json(fields.get("sound", "{}"))
                 except TooLarge as exc:
                     raise fastapi.HTTPException(413, str(exc)) from exc
                 except (TimeoutError, ValueError, LookupError) as exc:
+                    if voice:
+                        raise fastapi.HTTPException(400, "Проверьте согласие и границы фрагмента") from exc
                     raise fastapi.HTTPException(400, "Проверьте файл и настройки звука") from exc
+                if voice:
+                    try:
+                        vector = await asyncio.to_thread(voices.embedding, settings, source, sample)
+                    except diarize.DiarizationError as exc:
+                        raise fastapi.HTTPException(409, "Установите модели разделения голосов") from exc
+                    except (ValueError, RuntimeError) as exc:
+                        raise fastapi.HTTPException(400, "Выберите фрагмент с отчётливой речью") from exc
+                    return JSONResponse({"vector": vector}, headers={"Cache-Control": "no-store"})
                 try:
                     return JSONResponse(
                         await asyncio.to_thread(audio.diagnose, source, sound, full, True)
@@ -767,6 +791,8 @@ def create_app(
         page = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
         if settings.private:
             page = page.replace('<html lang="ru"', '<html lang="ru" data-private="1"')
+        if remote:
+            page = page.replace('<html lang="ru"', '<html lang="ru" data-remote="1"')
         return fastapi.responses.HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
     @app.get("/static/{name}")
@@ -792,6 +818,7 @@ def _job_payload(job: Job) -> dict[str, object]:
             "text": job.result.text,
             "timestamps": job.result.timestamps,
             "channel_mode": job.result.channel_mode,
+            "overlaps": job.result.overlaps,
             "sound": job.result.sound.model_dump(),
             "vad_id": job.result.vad,
             "variant": job.result.model + ":" + job.result.precision,

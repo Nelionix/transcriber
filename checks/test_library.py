@@ -96,15 +96,15 @@ class LibraryTests(unittest.TestCase):
     def test_encrypted_library(self):
         self.check_tabs(encrypted=True)
 
-    def check_tabs(self, encrypted):
+    def wait(self, page, condition):
         # wait_for_function uses eval, which the app's Content Security Policy forbids.
-        def wait(page, condition):
-            deadline = time.monotonic() + 30
-            while not page.evaluate(condition):
-                if time.monotonic() > deadline:
-                    self.fail(f"Timed out waiting for {condition}")
-                page.wait_for_timeout(100)
+        deadline = time.monotonic() + 30
+        while not page.evaluate(condition):
+            if time.monotonic() > deadline:
+                self.fail(f"Timed out waiting for {condition}")
+            page.wait_for_timeout(100)
 
+    def check_tabs(self, encrypted):
         def history(page):
             page.click("nav [data-view=history]")
             page.wait_for_selector("#library .library-row")
@@ -113,11 +113,11 @@ class LibraryTests(unittest.TestCase):
             page.evaluate("ui.vault.open=true")
             page.fill("#master", "local-test-library")
             page.click("#unlock")
-            wait(page, "!!masterKey")
+            self.wait(page, "!!masterKey")
 
         def edit(page, value):
             page.locator("#result-text textarea").first.fill(value)
-            wait(page, "state.dirty === false")
+            self.wait(page, "state.dirty === false")
 
         def stored():
             return editor.evaluate("""async () => {
@@ -148,13 +148,13 @@ class LibraryTests(unittest.TestCase):
         other.click("#inline-edit")
         edit(editor, "Current")
         other.locator("#result-text textarea").first.fill("Stale")
-        wait(other, "!state.result.stored && state.dirty")
+        self.wait(other, "!state.result.stored && state.dirty")
         self.assertEqual(stored()[0], "Current")
         history(other)
         other.click(row + " button:last-child")
-        wait(editor, "!state.result.stored")
+        self.wait(editor, "!state.result.stored")
         editor.locator("#result-text textarea").first.fill("Local")
-        wait(editor, "state.dirty")
+        self.wait(editor, "state.dirty")
         self.assertIsNone(stored()[0])
         self.assertFalse(self.errors)
 
@@ -186,4 +186,76 @@ class LibraryTests(unittest.TestCase):
             restoreRevision(0, true);
         }""")
         self.assertEqual(page.evaluate("cues()[0].text"), "тест")
+        self.assertFalse(self.errors)
+
+    def test_voice_profiles(self):
+        page = self.tab()
+        calls = []
+
+        def sample(route):
+            calls.append(route.request.post_data_buffer)
+            route.fulfill(json={"vector": [1] + [0] * 191})
+
+        page.route("**/api/voice-sample", sample)
+        page.evaluate("""() => {
+            ui.master.value = "local-test-library";
+            return openVault(null);
+        }""")
+        self.assertTrue(page.evaluate("!!masterKey"))
+        page.evaluate("""() => {
+            state.jobId = "test";
+            state.file = new File(["sample"], "secret.wav");
+            showResult({title:"Example", model:"Demo", text:"one two", markdown:"one two",
+              elapsed_s:1, duration_s:9, num_speakers:2, overlaps:[[4,5]],
+              paragraphs:[{start:0,end:5,text:"one",speaker:1,words:[]},
+                          {start:4,end:9,text:"two",speaker:2,words:[]}]});
+            ui.conversation.open = ui["voice-profiles"].open = true;
+        }""")
+        self.wait(page, 'ui["profile-clip"].options.length===1')
+        self.assertIsNone(page.evaluate("""
+            suggestVoice([{name:"a",vector:[1,0]},{name:"b",vector:[1,0]}],[1,0])
+        """))
+        self.assertIsNone(page.evaluate('suggestVoice([{name:"a",vector:[1,0]}],[0,1])'))
+        self.assertIn("перебивания от 0,2 с — 1", page.inner_text("#talk-stats"))
+        self.assertIn("1,0 с", page.inner_text("#talk-stats"))
+        self.assertIn("00:00:04", page.inner_text("#profile-clip"))
+        page.fill("#profile-name", "Local name")
+        self.assertTrue(page.is_disabled("#save-voice"))
+        self.assertFalse(calls)
+        page.check("#voice-consent")
+        page.click("#save-voice")
+        self.wait(page, 'ui["profile-status"].textContent.includes("сохранён")')
+        self.assertFalse(page.is_checked("#voice-consent"))
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn(b"secret.wav", calls[0])
+        self.assertNotIn(b"Local name", calls[0])
+        self.assertIn(b'"consent":true', calls[0])
+        self.assertIn(b'"end":4', calls[0])
+        self.assertNotIn("Local name", page.evaluate('rawStore("getAll").then(JSON.stringify)'))
+        self.assertEqual(page.evaluate('library("getAll")'), [])
+        with page.expect_download() as download:
+            page.evaluate("ui.backup.click()")
+        self.assertNotIn(":voice-profiles:", download.value.path().read_text())
+        page.select_option("#profile-speaker", "2")
+        page.check("#voice-consent")
+        page.click("#match-voice")
+        page.wait_for_selector("#apply-voice")
+        self.assertEqual(page.evaluate("state.result.names"), {})
+        page.click("#apply-voice")
+        self.assertEqual(page.evaluate("state.result.names[2]"), "Local name")
+        self.assertNotIn("vector", page.evaluate("JSON.stringify(state.result)"))
+        page.evaluate("restoreRevision(0,true)")
+        self.assertEqual(page.evaluate("state.result.names"), {})
+        page.evaluate("listProfiles()")
+        self.assertIn("Local name", page.text_content("#saved-voices"))
+        page.evaluate("lockLibrary()")
+        self.assertEqual(page.text_content("#saved-voices"), "")
+        page.evaluate("""async () => {
+            ui.master.value = "local-test-library";
+            await openVault(null);
+            await listProfiles();
+            ui["saved-voices"].firstChild.click();
+        }""")
+        self.wait(page, 'ui["saved-voices"].textContent.includes("Нет сохранённых")')
+        self.assertIsNone(page.evaluate('rawStore("get",voiceId)'))
         self.assertFalse(self.errors)

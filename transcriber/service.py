@@ -49,6 +49,7 @@ class Transcript:
     timestamps: bool = False
     peaks: tuple[float, ...] = ()
     sound: audio.Sound = dataclasses.field(default_factory=audio.Sound)
+    overlaps: tuple[tuple[float, float], ...] = ()
     _pending: Journal | None = dataclasses.field(default=None, repr=False, compare=False)
 
     def finish_export(self) -> None:
@@ -209,7 +210,7 @@ class Transcriber:
         report: Callable[[float], None],
         control: Control,
         requested: int | None,
-    ) -> tuple[list[Segment], int | None, str | None]:
+    ) -> Block:
         fn = self._diarize_fn
         if fn is None:
             self._engine.warm_up()
@@ -217,7 +218,11 @@ class Transcriber:
                 note = getattr(self._engine, "diarization_error", None) or (
                     "Говорящие не определены. Проверьте модели разделения говорящих."
                 )
-                return self._recognize(waveform, vad, duration, report, control), None, note
+                return Block(
+                    segments=self._recognize(waveform, vad, duration, report, control),
+                    count=None,
+                    note=note,
+                )
             fn = self._engine.diarize
 
         control.check()
@@ -255,23 +260,20 @@ class Transcriber:
         except Exception:
             control.check()
             logger.exception("Ошибка разделения говорящих")
-            return segments, None, "Не удалось разделить говорящих. Проверьте расшифровку."
+            return Block(segments=segments, count=None, note="Не удалось разделить говорящих. Проверьте расшифровку.")
         control.check()
         if not dia.turns or not dia.num_speakers:
-            return segments, None, "Говорящие не определены. Проверьте запись."
+            return Block(segments=segments, count=None, note="Говорящие не определены. Проверьте запись.")
         assigned = diarize.assign_speakers(segments, dia)
         note = None
         if any(s.speaker is None for s in assigned):
             note = "Для части текста говорящий не определен. Проверьте эти фрагменты."
         if requested and requested != dia.num_speakers:
             note = f"Запрошено говорящих: {requested}. Найдено: {dia.num_speakers}."
-        ends: dict[int, float] = {}
-        for turn in sorted(dia.turns, key=lambda t: t.start):
-            if any(k != turn.speaker and end - turn.start >= 0.2 for k, end in ends.items()):
-                note = ((note or "") + " Обнаружены возможные наложения голосов.").strip()
-                break
-            ends[turn.speaker] = max(ends.get(turn.speaker, 0), turn.end)
-        return assigned, dia.num_speakers, note
+        overlaps = diarize.overlap_intervals(dia.turns)
+        if overlaps:
+            note = ((note or "") + " Обнаружены возможные наложения голосов.").strip()
+        return Block(segments=assigned, count=dia.num_speakers, note=note, overlaps=tuple(overlaps))
 
     def _process_block(
         self,
@@ -284,7 +286,6 @@ class Transcriber:
         use_speakers: bool,
         requested: int | None,
     ) -> Block:
-        note = None
         count: int | None = None
         if channel_mode:
             # Never mix caller and callee before recognition.
@@ -306,14 +307,16 @@ class Transcriber:
             wave = samples.reshape(-1) if samples.shape[1] == 1 else samples.mean(axis=1)
             del samples
             if use_speakers and requested != 1:
-                segments, count, note = self._with_speakers(
+                block = self._with_speakers(
                     wave, vad_id, duration, report, control, requested
                 )
-            else:
-                segments = self._recognize(wave, vad_id, duration, report, control)
-                count = 1 if use_speakers else None
+                control.check()
+                return block
+            segments = self._recognize(wave, vad_id, duration, report, control)
+            count = 1 if use_speakers else None
         control.check()
-        return Block(segments=segments, count=count, note=note)
+        overlaps = diarize.overlap_intervals(segments) if channel_mode else []
+        return Block(segments=segments, count=count, note=None, overlaps=tuple(overlaps))
 
     def transcribe(
         self,
@@ -386,6 +389,7 @@ class Transcriber:
         channel_mode = False
         count = None
         notes: list[str] = []
+        overlaps: list[tuple[float, float]] = []
         segments: list[Segment] = []
         rate = settings.sample_rate
         last_progress = 0.02
@@ -457,6 +461,7 @@ class Transcriber:
                     count = max(count or 0, block.count)
                 if block.note and block.note not in notes:
                     notes.append(block.note)
+                overlaps.extend((offset + a, offset + b) for a, b in block.overlaps)
                 for seg in block.segments:
                     if not offset:
                         segments.append(seg)
@@ -527,6 +532,7 @@ class Transcriber:
         out_path = _unique_path(settings.data_dir, title, document) if save else None
         result = Transcript(
             _pending=journal,
+            overlaps=tuple(overlaps),
             sound=sound or audio.Sound(),
             title=title,
             text=text,

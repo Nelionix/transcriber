@@ -5,6 +5,7 @@ let storage;
 const updates = !confidential && typeof BroadcastChannel !== "undefined"
   ? new BroadcastChannel("transcriber.library.updates") : null;
 if (updates) updates.onmessage = ({data}) => {
+  if (data.voices) clearProfiles();
   if (data.removed && state.result?.stored && state.jobId === data.id) {
     state.result.stored = false;
     state.dirty = true;

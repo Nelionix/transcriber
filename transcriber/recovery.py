@@ -18,6 +18,7 @@ class Block(BaseModel):
     segments: list[Segment]
     count: int | None
     note: str | None
+    overlaps: tuple[tuple[float, float], ...] = ()
 
 
 class Journal:

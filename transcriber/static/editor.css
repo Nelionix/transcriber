@@ -114,3 +114,8 @@ details + details { border-top: var(--line) solid var(--stroke); }
   .word.low-score:not(.reviewed) { text-decoration: underline wavy var(--error); text-underline-offset: 0.2em; }
 }
 #learned-rules button { display: block; text-align: left; overflow-wrap: anywhere; }
+#voice-profiles select, #overlap-tools select, #saved-voices button { max-width: 100%; overflow-wrap: anywhere; }
+#voice-profiles label, #overlap-tools label { min-width: 0; }
+#saved-voices { margin-top: 0; }
+#voice-profiles label:has(#voice-consent) { flex-wrap: nowrap; align-items: flex-start; }
+#voice-consent { flex: none; }
