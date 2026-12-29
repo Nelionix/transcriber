@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from transcriber import assistant, benchmark, catalog, diarize, watch
 from transcriber.config import Settings
 from transcriber.documents import Document
+from transcriber.engine import Engine, EngineError
 from transcriber.paragraphs import Word, word_text
 from transcriber.sound import Sound
 from transcriber.web import create_app
@@ -251,6 +252,22 @@ class RegressionTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "unexpected-package"),
         ):
             inventory(archive)
+
+    def test_failed_warmup_discards_loaded_weights(self):
+        engine = Engine(self.settings)
+
+        def fail():
+            engine._asr[("demo", "fp32")] = object()
+            engine._vads["demo"] = object()
+            raise EngineError("Missing detector")
+
+        with patch.object(engine, "_load_default", side_effect=fail):
+            with self.assertRaises(EngineError):
+                engine.warm_up()
+        self.assertFalse(engine.ready or engine.loading or engine._asr or engine._vads)
+        with patch.object(engine, "_load_default"):
+            engine.warm_up()
+        self.assertTrue(engine.ready)
 
     def test_versions(self):
         version = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))[

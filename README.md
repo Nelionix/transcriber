@@ -5,7 +5,7 @@
 **Локальная расшифровка речи с GigaAM v3, v4 и Telegram TinyASR**
 
 [![Проверки](https://github.com/Nelionix/transcriber/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Nelionix/transcriber/actions/workflows/checks.yml)
-![Исходники 2.1.0](https://img.shields.io/badge/main-2.1.0-383733?style=flat-square)
+![Исходники 2.1.1](https://img.shields.io/badge/main-2.1.1-383733?style=flat-square)
 [![v2.0.0 Preview](https://img.shields.io/badge/Preview-v2.0.0-383733?style=flat-square)](https://github.com/Nelionix/transcriber/releases/tag/v2.0.0)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![ONNX Runtime на CPU](https://img.shields.io/badge/ONNX_Runtime-CPU-334155?style=flat-square)
@@ -19,12 +19,13 @@
 
 В настольной версии доступны WebUI и командная строка. Приложение Android распознаёт речь на самом телефоне и сохраняет TXT. После загрузки весов можно работать без интернета. Для резюме и чата по записи подключается отдельная локальная языковая модель.
 
-**Ветка `main` · 2.1.0.** [TinyASR](#tinyasr) работает в Windows, WebUI, CLI и Android. Для этой версии используйте [исходники](#быстрый-старт) или [соберите приложения](#сборка-приложений-из-исходников). Готовые файлы в [v2.0.0 Preview](https://github.com/Nelionix/transcriber/releases/tag/v2.0.0) относятся к более раннему коду. Модели загружаются отдельно по кнопке **Скачать**. Для работы без сети их можно перенести с другого устройства.
+**Ветка `main` · 2.1.1.** [TinyASR](#tinyasr) работает в Windows, WebUI, CLI и Android. Для этой версии используйте [исходники](#быстрый-старт) или [соберите приложения](#сборка-приложений-из-исходников). Готовые файлы в [v2.0.0 Preview](https://github.com/Nelionix/transcriber/releases/tag/v2.0.0) относятся к более раннему коду. Модели загружаются отдельно по кнопке **Скачать**. Для работы без сети их можно перенести с другого устройства.
 
 ![Редактор Transcriber с подсветкой текущего слова, закладкой и комментарием](assets/screenshots/result.png)
 
 | Что появилось | Как воспользоваться |
 | --- | --- |
+| 2.1.1 | Освобождение памяти при неудачном старте и проверка обновления Windows с 2.0.0 Preview |
 | 2.1.0 | Версия и коммит в приложениях, SHA-256 для сборок, проверка состава Portable и [автоматические тесты](#проверка-изменений) |
 | 2.0.3 | Восстановление при экспорте Android, повторная загрузка повреждённых файлов разделения голосов, экспорт объекта `result` через API |
 | 2.0.2 | Повторное распознавание с выбранной дорожкой и обработкой, оба канала в живом тексте, сохранение блоков `--resume` при ошибке экспорта |
@@ -94,7 +95,7 @@
 
 #### Проверка изменений
 
-[GitHub Actions](https://github.com/Nelionix/transcriber/actions/workflows/checks.yml) запускает проверки при изменении `main` и в pull request. Включены сборка APK с тестовой подписью и проверка установки, повторной установки и удаления Windows. Публикация сборок отключена.
+[GitHub Actions](https://github.com/Nelionix/transcriber/actions/workflows/checks.yml) запускает проверки при изменении `main` и в pull request. Включены сборка APK с тестовой подписью и проверка обновления с 2.0.0 Preview, повторной установки и удаления Windows. Публикация сборок отключена.
 
 Для локального прогона нужны Python 3.12, uv 0.13.9, Node.js 22+, FFmpeg с ffprobe и Chromium или Chrome. Путь к браузеру можно передать в `CHROMIUM`. Тесты создают временные записи и отдельный профиль браузера. Скачивать модели для тестов не требуется.
 

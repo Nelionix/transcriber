@@ -72,13 +72,21 @@ jobs:
           Expand-Archive -Path (Get-Item dist/*-Portable-x64.zip).FullName -DestinationPath $env:RUNNER_TEMP
           & "$env:RUNNER_TEMP\Transcriber\runtime\python.exe" -c "import transcriber.web, pystray, PIL, onnxruntime; print(transcriber.__version__)"
           if ($LASTEXITCODE -ne 0) { throw 'Portable import failed' }
-          Invoke-Setup $setup
+          $preview = Join-Path $env:RUNNER_TEMP 'preview.exe'
+          Invoke-WebRequest 'https://github.com/Nelionix/transcriber/releases/download/v2.0.0/Transcriber-Relief-Preview-Setup-x64.exe' -OutFile $preview
+          if ((Get-FileHash $preview -Algorithm SHA256).Hash -ne '17e8463353a1dd01cb75369126ec981bf78975568aa9ce87d75fdf46c279c32b') {
+            throw 'Unexpected v2.0.0 installer'
+          }
+          Invoke-Setup $preview
+          if (!(Test-Path "$app\installed.flag")) { throw 'Preview was not installed' }
           New-Item -ItemType Directory -Force $data
           Set-Content "$data\sample.txt" 'keep'
           Set-Content "$app\runtime\obsolete.txt" 'old'
           Invoke-Setup $setup
           if (Test-Path "$app\runtime\obsolete.txt") { throw 'Obsolete runtime file survived' }
           if ((Get-Content "$app\runtime\revision.txt") -ne $env:GITHUB_SHA) { throw 'Wrong build' }
+          if ((Get-Content "$data\sample.txt") -ne 'keep') { throw 'Upgrade changed user data' }
+          Invoke-Setup $setup
           Invoke-Setup "$app\Uninstall.exe"
           if (Test-Path "$app\runtime") { throw 'Uninstall failed' }
           if ((Get-Content "$data\sample.txt") -ne 'keep') { throw 'User data changed' }

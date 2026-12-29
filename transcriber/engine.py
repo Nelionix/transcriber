@@ -125,13 +125,19 @@ class Engine:
             self._loading = True
             try:
                 self._load_default()
+                self._load_diarization()
             except Exception as exc:
-                # сбрасываем состояние, чтобы загрузку можно было повторить
+                # A failed detector must not pin the ASR session until the next attempt.
+                self._asr.clear()
+                self._vads.clear()
+                self._diarizer = None
+                self._diarization_ready = False
+                self._ready = False
+                self.standby = False
                 self._loading = False
                 self._loaded_event.clear()
                 msg = f"Не удалось загрузить модели: {exc}"
                 raise EngineError(msg) from exc
-            self._load_diarization()
             self._ready = True
             self.used = time.monotonic()
             self.standby = False
