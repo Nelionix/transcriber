@@ -13,6 +13,7 @@ class Word:
     end: float
     text: str
     join: bool = False
+    confidence: float | None = None
 
 
 def word_text(words: tuple[Word, ...]) -> str:

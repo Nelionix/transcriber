@@ -371,7 +371,7 @@
               <button id="listen-cue">Слушать</button>
               <button id="checked">Проверено</button>
             </div>
-            <p class="hint">Alt+↑ и Alt+↓ для перехода. Подсветка основана на признаках в тексте и расхождениях моделей.</p>
+            <p class="hint">Alt+↑ и Alt+↓ для перехода. Волнистая линия отмечает слова с низкой оценкой модели. Если оценки нет, используются признаки в тексте и расхождения моделей.</p>
             <p class="hint" id="proof-note" role="status"></p>
           </details>
           <details id="cleanup">
@@ -399,7 +399,7 @@
               <select id="snapshots" aria-label="Версия документа"></select>
               <button id="restore">Восстановить версию</button>
             </div>
-            <p class="hint">Последние 30 версий реплик. Чтобы сохранить их в этом браузере, добавьте документ в библиотеку.</p>
+            <p class="hint">Исходная версия и до 29 последних правок. Чтобы сохранить их в этом браузере, добавьте документ в библиотеку.</p>
           </details>
           <details id="compare" hidden>
             <summary>Проверить другой моделью</summary>
@@ -487,9 +487,11 @@
           <details id="lexicon">
             <summary>Словарь</summary>
             <p class="hint">По одной замене на строку. Учитываются границы слов, регистр не важен.</p>
+            <div id="learned-rules"></div>
             <textarea id="dictionary" rows="3" maxlength="16000" aria-label="Правила словаря" placeholder="гига ам => GigaAM"></textarea>
             <div class="tools">
               <button id="apply-dictionary" class="primary">Применить к репликам</button>
+              <button id="learn-rules">Предложить из правок</button>
               <button id="save-dictionary">Запомнить словарь</button>
               <span class="hint" id="dictionary-status" role="status"></span>
             </div>

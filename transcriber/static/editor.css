@@ -109,3 +109,8 @@ details + details { border-top: var(--line) solid var(--stroke); }
 #source-list label { display:flex; gap:.6rem; padding:.4rem 0; align-items:center; }
 #citations button { max-width:100%; overflow-wrap:anywhere; white-space:normal; }
 #citations p { white-space:pre-wrap; }
+
+@media screen {
+  .word.low-score:not(.reviewed) { text-decoration: underline wavy var(--error); text-underline-offset: 0.2em; }
+}
+#learned-rules button { display: block; text-align: left; overflow-wrap: anywhere; }

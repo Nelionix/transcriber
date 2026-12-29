@@ -51,6 +51,7 @@ def _timed_words(result: Any) -> tuple[Word, ...]:
     ends = getattr(result, "end_timestamps", None)
     if not tokens or not times or len(times) != len(tokens):
         return ()
+    scores = getattr(result, "logprobs", None)
     raw = "".join(tokens)
     if raw.split() != result.text.split() or not all(math.isfinite(x) for x in times):
         return ()
@@ -62,7 +63,13 @@ def _timed_words(result: Any) -> tuple[Word, ...]:
         end = ends[last] if ends and len(ends) == len(tokens) else times[last] + 0.04
         start = min(result.end, result.start + max(0, times[first]))
         stop = min(result.end, max(start + 0.01, result.start + end))
-        words.append(Word(start, stop, match.group()))
+        confidence = None
+        if scores is not None and len(scores) == len(tokens):
+            values = scores[first:last + 1]
+            if values and all(isinstance(v, (int, float)) and math.isfinite(v) and v <= 0 for v in values):
+                # Relative cue for proofreading, not a calibrated word error probability.
+                confidence = round(math.exp(sum(values) / len(values)), 4)
+        words.append(Word(start, stop, match.group(), confidence=confidence))
     return tuple(words)
 
 

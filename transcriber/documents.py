@@ -24,6 +24,7 @@ class TimedWord(BaseModel):
     text: str
     estimated: bool = False
     join: bool = False
+    confidence: float | None = Field(default=None, ge=0, le=1)
 
 
 class Cue(BaseModel):
@@ -82,7 +83,7 @@ class Document(BaseModel):
                     end=p.end,
                     text=p.text,
                     speaker=name if labels else "",
-                    words=[TimedWord(start=w.start, end=w.end, text=w.text, join=w.join) for w in p.words],
+                    words=[TimedWord(start=w.start, end=w.end, text=w.text, join=w.join, confidence=w.confidence) for w in p.words],
                 )
             )
         return cls(title=result.title, timestamps=result.timestamps, paragraphs=paragraphs)

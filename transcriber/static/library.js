@@ -206,3 +206,49 @@ ui["apply-dictionary"].onclick = async () => {
     status.textContent = "Изменено реплик — " + count;
   } catch (error) { status.textContent = error.message; }
 };
+
+// Let the author choose replacements. Never persist correction candidates automatically.
+ui["learn-rules"].onclick = () => {
+  const panel = ui["learned-rules"], status = ui["dictionary-status"];
+  panel.replaceChildren();
+  const key = p => [p.start,p.end,p.speaker].join("/");
+  const original = new Map(state.result.versions[0].paragraphs.map(p=>[key(p),p.text]));
+  const offered = new Set();
+  for (const p of state.result.paragraphs) {
+    const source = original.get(key(p));
+    if (!source || source === p.text) continue;
+    const before = source.trim().split(/\s+/), after = p.text.trim().split(/\s+/);
+    let first = 0;
+    while (first < before.length && before[first] === after[first]) first++;
+    while (before.length > first && after.length > first && before.at(-1) === after.at(-1)) {
+      before.pop(); after.pop();
+    }
+    const terms = [before,after].map(words => words.slice(first).join(" ").replace(/^[«„"“]+|[.,!?:;»"”]+$/gu,""));
+    if (terms.some(t=>!t || t.includes("=>") || t.length>100 || t.split(" ").length>5)) continue;
+    const rule = terms.join(" => ");
+    if (terms[0] === terms[1] || offered.has(rule)) continue;
+    offered.add(rule);
+    const add = document.createElement("button");
+    add.className = "text-action";
+    add.textContent = "+ "+rule;
+    add.onclick = () => {
+      const current = ui.dictionary.value.trim();
+      const lines = current ? current.split(/\r?\n/) : [];
+      if (lines.some(line=>line.split("=>")[0].trim().toLowerCase()===terms[0].toLowerCase())) {
+        status.textContent = "Для этого слова уже есть правило. Проверьте словарь.";
+        return;
+      }
+      const updated = [...lines, rule].join("\n");
+      if (updated.length > ui.dictionary.maxLength || lines.length >= 500) {
+        status.textContent = "В словаре нет места для нового правила.";
+        return;
+      }
+      ui.dictionary.value = updated;
+      add.remove();
+      status.textContent = "Добавлено в поле словаря. Правило ещё не сохранено.";
+    };
+    panel.append(add);
+    if (offered.size >= 100) break;
+  }
+  status.textContent = offered.size ? "Выберите замены для словаря." : "Нет коротких замен для добавления.";
+};

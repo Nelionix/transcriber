@@ -107,7 +107,7 @@ function formatNumbers(value) {
     if (ordinal && (!offset || spaced(offset-1)) && spaced(offset+1)) {
       const suffix = at(offset+2);
       const n = (number || 0)+ordinal;
-      if (months.includes(suffix) && n <= 31 && (!offset || ([20,30].includes(number) && ordinal < 10))) {
+      if (months.includes(suffix) && n <= [31,29,31,30,31,30,31,31,30,31,30,31][months.indexOf(suffix)] && (!offset || ([20,30].includes(number) && ordinal < 10))) {
         number = n;
         end = offset;
       } else if (suffix === "года" && n >= 1000 && n <= 2999 && number % 10 === 0) {
@@ -119,9 +119,25 @@ function formatNumbers(value) {
     let output = String(number);
     if (spaced(end+1)) {
       const unit = at(end+2);
-      if (/^(рубль|рубля|рублей|доллар|доллара|долларов|евро)$/u.test(unit)) {
-        output = output.replace(/\B(?=(\d{3})+(?!\d))/g," ") + " " + (unit === "евро" ? "€" : unit.startsWith("руб") ? "₽" : "$");
+      if (/^(рубль|рубля|рублей|доллар|доллара|долларов|евро|фунт|фунта|фунтов|юань|юаня|юаней)$/u.test(unit)) {
+        const currency = unit === "евро" ? "€" : unit.startsWith("руб") ? "₽" :
+          unit.startsWith("фунт") ? "£" : unit.startsWith("юан") ? "¥" : "$";
+        output = output.replace(/\B(?=(\d{3})+(?!\d))/g," ");
         end += 2;
+        if (currency === "₽" && spaced(end+1)) {
+          for (const length of [2,1]) {
+            const tail = end+length*2;
+            if (!spaced(tail+1) || !/^(копейка|копейки|копеек|копейку)$/u.test(at(tail+2))) continue;
+            const fraction = length === 1 && /^\d{1,2}$/.test(at(tail)) ? Number(at(tail))
+              : cardinal(Array.from({length}, (_,i) => at(end+2+i*2)));
+            if (fraction != null && fraction >= 0 && fraction < 100) {
+              output += ","+String(fraction).padStart(2,"0");
+              end = tail+2;
+              break;
+            }
+          }
+        }
+        output += " "+currency;
       } else if (months.includes(unit) && number > 0 && number <= 31) {
         output += " " + unit;
         end += 2;

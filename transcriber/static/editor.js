@@ -37,6 +37,7 @@ function documentChanged(label = "Правка текста", group = null) {
   const doc = state.result;
   resetAssistant();
   resetReview();
+  ui["learned-rules"].replaceChildren();
   revisionChanged(label, group);
   doc.changed = doc.unsaved = state.dirty = true;
   doc.text = lines(false).join("\n\n");
@@ -144,6 +145,10 @@ function renderLines() {
       p.words.forEach((word, i) => {
         const span = document.createElement("span");
         span.className = "word";
+        if (uncertainWord(word)) {
+          span.classList.add("low-score");
+          span.title = "Низкая оценка модели. Проверьте на слух.";
+        }
         span.textContent = word.text;
         if (state.file) span.onclick = () => playFrom(word.start);
         if (i && !word.join) body.append(" ");
@@ -174,6 +179,7 @@ function initEditor(doc) {
       pos += w.text.length + (pos && !w.join ? 1 : 0);
     }
   }
+  ui["learned-rules"].replaceChildren();
   initStudio(doc);
   initComparison(doc);
   resetAssistant();

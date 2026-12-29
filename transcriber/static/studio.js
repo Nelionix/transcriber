@@ -39,7 +39,7 @@ function revisionChanged(label, group) {
     const coalesce = group && typing?.group === group && typing.cue === cue && Date.now() - typing.time < 1200;
     doc.versions.splice(doc.versionIndex + (coalesce ? 0 : 1));
     doc.versions.push(snapshot(label));
-    if (doc.versions.length > 30) doc.versions.shift();
+    if (doc.versions.length > 30) doc.versions.splice(1,1);
     doc.versionIndex = doc.versions.length - 1;
     typing = group ? {group, cue, time:Date.now()} : null;
   }
@@ -301,9 +301,14 @@ function finishHandle(event) {
   if (start !== currentCue().start || end !== currentCue().end) applyTimes(start,end);
 }
 
+function uncertainWord(word) {
+  return Number.isFinite(word.confidence) && word.confidence < 0.55 && !word.estimated;
+}
+
 function warningFor(p) {
   if (alternatives.has(p)) return "Модели дали разные варианты";
   if (p.checked) return "";
+  if (p.words?.some(uncertainWord)) return "Низкая оценка распознавания слова";
   const text = p.text.trim();
   if (!text || /\?{2,}|неразборчиво|не слышно|<unk>|\[шум\]|…/iu.test(text)) return "Возможен пропуск";
   if (/(?:^|[^\p{L}])([\p{L}]{2,})[ ,]+\1(?!\p{L})/iu.test(text)) return "Повтор слова";
@@ -318,6 +323,9 @@ function decorateCue(row, p) {
   const reason = warningFor(p);
   row.classList.toggle("uncertain",!!reason);
   row.title = reason;
+  for (const word of row.querySelectorAll(".low-score")) {
+    word.classList.toggle("reviewed", !!p.checked);
+  }
   const body = row.lastElementChild;
   body.querySelector(".annotation")?.remove();
   if (p.bookmark || p.comment) {

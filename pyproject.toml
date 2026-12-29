@@ -1,6 +1,6 @@
 [project]
 name = "transcriber"
-version = "2.2.0"
+version = "2.3.0"
 description = "Локальная транскрибация речи с GigaAM и TinyASR"
 requires-python = ">=3.11"
 license = "AGPL-3.0-only"

@@ -157,3 +157,33 @@ class LibraryTests(unittest.TestCase):
         wait(editor, "state.dirty")
         self.assertIsNone(stored()[0])
         self.assertFalse(self.errors)
+
+    def test_proofreading_and_dictionary(self):
+        page = self.tab()
+        self.show(page, [{"text": "тест", "start": 0, "end": 2, "confidence": 0.2}])
+        self.assertEqual(page.locator("#result-text .low-score").count(), 1)
+        page.click("#inline-edit")
+        page.locator("#result-text textarea").first.fill("термин")
+        page.evaluate("ui.lexicon.open=true")
+        page.click("#learn-rules")
+        page.click("#learned-rules button")
+        self.assertEqual(page.input_value("#dictionary"), "тест => термин")
+        self.assertIsNone(
+            page.evaluate('localStorage.getItem("transcriber.dictionary")')
+        )
+        self.assertEqual(
+            page.evaluate('formatNumbers("сто рублей пять копеек")'), "100,05 ₽"
+        )
+        self.assertEqual(
+            page.evaluate('formatNumbers("двадцать пятого мая")'), "25 мая"
+        )
+        self.assertEqual(page.evaluate('formatNumbers("семь юаней")'), "7 ¥")
+        page.evaluate("""() => {
+            for(let i=0; i<35; i++) {
+                setCueText(cues()[0], "edit "+i);
+                documentChanged();
+            }
+            restoreRevision(0, true);
+        }""")
+        self.assertEqual(page.evaluate("cues()[0].text"), "тест")
+        self.assertFalse(self.errors)

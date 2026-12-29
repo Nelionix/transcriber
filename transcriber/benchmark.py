@@ -19,8 +19,16 @@ from .config import Settings
 from .engine import Engine
 
 
+class Passage(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    start: float = Field(ge=0, le=86400)
+    end: float = Field(gt=0, le=86400)
+    channel: int | None = Field(default=None, ge=1, le=8)
+
+
 class Trial(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
+    passages: list[Passage] = Field(default_factory=list, max_length=256)
     variants: list[str] = Field(min_length=1, max_length=8)
     start: float = Field(default=0, ge=0)
     end: float | None = Field(default=None, gt=0)
@@ -32,6 +40,22 @@ class Trial(BaseModel):
 
     @model_validator(mode="after")
     def check_options(self) -> Self:
+        if self.passages:
+            if (
+                self.start
+                or self.end is not None
+                or self.channel
+                or len(self.variants) != 1
+            ):
+                raise ValueError("Для перепроверки фрагментов выберите одну модель")
+            if any(p.start >= p.end or p.end - p.start > 600 for p in self.passages):
+                raise ValueError("Проверьте границы реплик")
+            if sum(p.end - p.start for p in self.passages) > 7200:
+                raise ValueError("За один проход можно проверить до двух часов реплик")
+            if any(
+                bool(p.channel) != bool(self.passages[0].channel) for p in self.passages
+            ):
+                raise ValueError("Проверьте каналы")
         if self.end is not None and self.end <= self.start:
             raise ValueError("Проверьте границы фрагмента")
         if self.priority == "accuracy" and not _words(self.reference):
@@ -108,39 +132,52 @@ def _measure(settings: Settings, source: audio.Media, trial: Trial) -> dict[str,
     cursor = 0
     processed = 0
     seconds = 0.0
-    start = int(trial.start * rate)
-    end = int(trial.end * rate) if trial.end is not None else None
+    # Decode once and keep a single loaded session, even across many non-contiguous cues.
+    windows = [
+        (int(p.start * rate), int(p.end * rate), p.channel, i)
+        for i, p in enumerate(trial.passages)
+    ] or [
+        (int(trial.start * rate), int((trial.end or 86400) * rate), trial.channel, -1)
+    ]
+    last = max(end for _, end, _, _ in windows)
+    sound = (
+        trial.sound.model_copy(update={"channel": "separate"})
+        if windows[0][2]
+        else trial.sound
+    )
     for pcm, _ in audio.stream(
         source,
-        sound=trial.sound.model_copy(update={"channel": "separate"}) if trial.channel else trial.sound,
+        sound=sound,
         seconds=settings.chunk_seconds,
         limit=settings.max_pcm_bytes,
     ):
-        offset = max(cursor, start)
         right = cursor + len(pcm)
-        pcm = pcm[offset - cursor : None if end is None else max(0, end - cursor)]
+        for start, end, channel, index in windows:
+            offset, stop = max(cursor, start), min(right, end)
+            if stop <= offset:
+                continue
+            if channel and channel > pcm.shape[1]:
+                raise ValueError("Неверный канал")
+            clip = pcm[offset - cursor : stop - cursor]
+            wave = clip[:, channel - 1].copy() if channel else clip.mean(axis=1)
+            processed += len(wave)
+            started = time.perf_counter()
+            segments = list(engine.iter_segments(wave, sample_rate=rate))
+            seconds += time.perf_counter() - started
+            for seg in segments:
+                texts.append(seg.text)
+                for unit in seg.words or (seg,):
+                    units.append(
+                        {
+                            "start": unit.start + offset / rate,
+                            "end": unit.end + offset / rate,
+                            "text": unit.text,
+                            "join": getattr(unit, "join", False),
+                            **({"passage": index} if index >= 0 else {}),
+                        }
+                    )
         cursor = right
-        if not len(pcm):
-            continue
-        if trial.channel and trial.channel > pcm.shape[1]:
-            raise ValueError("Неверный канал")
-        wave = pcm[:, trial.channel - 1].copy() if trial.channel else pcm.mean(axis=1)
-        processed += len(wave)
-        started = time.perf_counter()
-        segments = list(engine.iter_segments(wave, sample_rate=rate))
-        seconds += time.perf_counter() - started
-        for seg in segments:
-            texts.append(seg.text)
-            for unit in seg.words or (seg,):
-                units.append(
-                    {
-                        "start": unit.start + offset / rate,
-                        "end": unit.end + offset / rate,
-                        "text": unit.text,
-                        "join": getattr(unit, "join", False),
-                    }
-                )
-        if end is not None and cursor >= end:
+        if cursor >= last:
             break
     if not processed:
         raise ValueError("Пустой фрагмент")
@@ -176,7 +213,9 @@ def run(settings: Settings, source: audio.Media, trial: Trial) -> dict[str, Any]
     rows = []
     for target in targets:
         try:
-            with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+            with ProcessPoolExecutor(
+                1, mp_context=multiprocessing.get_context("spawn")
+            ) as pool:
                 rows.append(pool.submit(_measure, target, source, trial).result())
         except (BrokenProcessPool, RuntimeError, OSError) as exc:
             raise ValueError(

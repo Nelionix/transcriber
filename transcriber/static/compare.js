@@ -89,7 +89,7 @@ function initComparison(doc) {
   ui.compare.hidden = !state.file || !doc.paragraphs.length;
   ui.compare.open = false;
   ui.comparison.textContent = "Выделение на волне расширяется до границ реплик.";
-  ui.scope.replaceChildren(new Option("Вся запись","all"), new Option("По выделению","selection"));
+  ui.scope.replaceChildren(new Option("Вся запись","all"), new Option("Сомнительные места","issues"), new Option("По выделению","selection"));
   doc.paragraphs.forEach((p,i) => ui.scope.add(new Option("Реплика " + (i+1) + " · " + stamp(p.start),String(i))));
 }
 
@@ -125,28 +125,45 @@ ui["retry-asr"].onclick = async () => {
   const doc = state.result;
   const model = ui.second.value;
   const scope = ui.scope.value;
+  const issues = scope === "issues";
   const parts = doc.paragraphs.filter((p,i) => scope === "all" || scope === String(i)
+    || (issues && warningFor(p) && p.end > p.start)
     || (scope === "selection" && selection && p.start < selection[1] && p.end > selection[0]));
+  if (issues && (!model || model === doc.variant)) {
+    ui.comparison.textContent = "Для перепроверки выберите другую установленную модель.";
+    return;
+  }
+  if (issues && !parts.length) {
+    ui.comparison.textContent = "Нет сомнительных мест для проверки.";
+    return;
+  }
+  if (issues && (parts.length > 256 || parts.reduce((s,p)=>s+p.end-p.start,0) > 7200)) {
+    ui.comparison.textContent = "Более 256 реплик или двух часов. Проверьте запись по выделению.";
+    return;
+  }
   if (!parts.length || !model) {
     ui.comparison.textContent = "Выберите модель и фрагмент с речью.";
     return;
   }
-  if (doc.channel_mode && !parts.every(p => p.channel === parts[0].channel)) {
+  if (!issues && doc.channel_mode && !parts.every(p => p.channel === parts[0].channel)) {
     ui.comparison.textContent = "Для раздельных каналов выберите реплики одного говорящего.";
     return;
   }
   const trial = {variants: [model], sound: doc.sound || {}, vad: doc.vad_id};
-  if (scope !== "all") {
+  if (issues) {
+    trial.passages = parts.map(p=>({start:p.start, end:p.end,
+      channel:doc.channel_mode ? p.channel : null}));
+  } else if (scope !== "all") {
     trial.start = parts[0].start;
     trial.end = Math.max(...parts.map(p => p.end));
   }
-  if (doc.channel_mode && parts.every(p => p.channel === parts[0].channel)) trial.channel = parts[0].channel;
+  if (!issues && doc.channel_mode && parts.every(p => p.channel === parts[0].channel)) trial.channel = parts[0].channel;
   ui["retry-asr"].disabled = true;
   ui.comparison.textContent = "Распознаём выбранный отрезок…";
   try {
-    const snapshot = doc.markdown;
+    const snapshot = doc.versions[doc.versionIndex], file = state.file;
     const {rows} = await measure(trial);
-    if (state.result !== doc || snapshot !== doc.markdown) {
+    if (state.result !== doc || state.file !== file || snapshot !== doc.versions[doc.versionIndex]) {
       if (doc === state.result) ui.comparison.textContent = "Текст изменился. Повторите сравнение.";
       return;
     }
@@ -154,6 +171,10 @@ ui["retry-asr"].onclick = async () => {
     const groups = parts.map(() => []);
     let i = 0;
     for (const word of rows[0].units) {
+      if (issues) {
+        groups[word.passage]?.push(word);
+        continue;
+      }
       while (i+1 < parts.length && word.start+word.end >= parts[i].end+parts[i+1].start) i++;
       groups[i].push(word);
     }
