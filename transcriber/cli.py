@@ -117,7 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--channel",
             choices=CHANNELS,
             default="both",
-            help="Каналы как в записи, левый, правый, моно или раздельно",
+            help="Автовыбор, как в записи, левый, правый, моно или раздельно",
         )
         command.add_argument(
             "--track", type=_positive_int, default=1, help="Номер звуковой дорожки с единицы"
@@ -352,11 +352,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             catalog.MODELS[model_id].precisions[0] if args.model else last.precision
         )
         try:
-            status = report(catalog.runtime_settings(last, model_id, precision))
+            diagnosis = report(catalog.runtime_settings(last, model_id, precision))
         except ValueError as exc:
             parser.error(str(exc))
-        print(json.dumps(status, ensure_ascii=False, indent=2))
-        return _EXIT_OK if status["ok"] else _EXIT_FAILED
+        print(json.dumps(diagnosis, ensure_ascii=False, indent=2))
+        return _EXIT_OK if diagnosis["ok"] else _EXIT_FAILED
     if args.command == "diagnose":
         from .audio import diagnose
 

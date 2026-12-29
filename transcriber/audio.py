@@ -19,7 +19,7 @@ from typing import BinaryIO
 import numpy as np
 
 from .privacy import temporary
-from .sound import Sound, measure
+from .sound import Levels, Sound
 
 logger = logging.getLogger("transcriber.audio")
 _TIMEOUT_S = 600
@@ -210,13 +210,14 @@ def stream(
     sound: Sound | None = None,
     preview: bool = False,
     metadata: dict | None = None,
+    reduction_db: int | None = None,
 ) -> Generator[tuple[np.ndarray, float], None, None]:
     """Bound total PCM even for bad metadata. Only auto mode needs an extra sample."""
     sound = sound or Sound()
+    if sound.profile == "auto" or sound.channel == "auto":
+        analysis, _ = _analyze(source, sound, True, cancel)
+        sound, reduction_db = _resolve(sound, analysis)
     profile = sound.profile
-    if profile == "auto":
-        analysis, _ = _analyze(source, sound, False, cancel)
-        profile = analysis["suggested"]
     if cancel and cancel.is_set():
         raise AudioDecodeError("Обработка отменена")
     try:
@@ -245,7 +246,7 @@ def stream(
                 effects.append(f"pan=mono|c0=c{index}")
             elif sound.channel == "mix":
                 effects.append("aformat=channel_layouts=mono")
-            filters = sound.filters(profile)
+            filters = sound.filters(profile, reduction_db)
             if filters:
                 effects.extend(
                     ["aresample=16000", *filters.values(), "alimiter=limit=0.96:level=0:latency=1"]
@@ -290,7 +291,9 @@ def stream(
 def _analyze(
     source: Media, sound: Sound, full: bool, cancel: threading.Event | None = None
 ) -> tuple[dict, np.ndarray]:
-    original = Sound(track=sound.track, channel=sound.channel)
+    full = full or sound.channel == "auto" or sound.profile == "auto"
+    original = Sound(track=sound.track, channel="both" if sound.channel == "auto" else sound.channel)
+    levels = None
     info: dict = {}
     first = None
     length = 0
@@ -303,15 +306,26 @@ def _analyze(
         metadata=info,
         cancel=cancel,
     ):
-        if first is None:
+        if levels is None:
+            levels = Levels(samples.shape[1])
             first = samples
+        levels.add(samples)
         length += len(samples)
-    if first is None:
+    if first is None or levels is None:
         raise AudioDecodeError("Нет звука для анализа")
     tracks = info["streams"][:128]
-    stats = measure(first, int(tracks[sound.track - 1].get("sample_rate") or 0))
+    rate = int(tracks[sound.track - 1].get("sample_rate") or 0)
+    stats = levels.result(rate, sound.channel == "auto")
     stats.update(tracks=tracks, checked_s=round(length / 16000, 3), full=full)
     return stats, first
+
+
+def _resolve(sound: Sound, stats: dict) -> tuple[Sound, int | None]:
+    automatic = sound.profile == "auto"
+    profile = stats["suggested"] if automatic else sound.profile
+    channel = stats["suggested_channel"] if sound.channel == "auto" else sound.channel
+    reduction = stats["reduction_db"] if automatic else None
+    return sound.model_copy(update={"profile": profile, "channel": channel}), reduction
 
 
 def _wav(data: np.ndarray) -> str:
@@ -336,12 +350,13 @@ def diagnose(source: Media, sound: Sound, full: bool, listen: bool = False) -> d
                 "либо кодек не поддерживается. Проверьте копию оригинала и версию FFmpeg."
             ) from exc
         raise
-    profile = stats["suggested"] if sound.profile == "auto" else sound.profile
-    stats.update(profile=profile, effects=list(sound.filters(profile)))
+    resolved, reduction = _resolve(sound, stats)
+    filters = resolved.filters(resolved.profile, reduction)
+    stats.update(profile=resolved.profile, channel=resolved.channel, effects=list(filters),
+                 reduction_db=(reduction or 10) if "noise" in filters else 0)
     if listen:
-        resolved = sound.model_copy(update={"profile": profile})
         after = np.concatenate(
-            [s for s, _ in stream(source, seconds=15, limit=1920000, sound=resolved, preview=True)]
+            [s for s, _ in stream(source, seconds=15, limit=1920000, sound=resolved, preview=True, reduction_db=reduction)]
         )
         stats.update(before=_wav(first), after=_wav(after))
     return stats

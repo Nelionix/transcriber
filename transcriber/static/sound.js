@@ -70,9 +70,17 @@ elements.analyze.onclick = async () => {
     const profiles = Array.from(elements.profile.options);
     const title = profiles.find(o => o.value === result.profile)?.text;
     const applied = result.effects.map(key => soundLabels[key]).join(", ");
+    const channels = result.channels.map((c,i) => {
+      const label = result.channels.length === 2 ? ["Левый", "Правый"][i] : "Канал "+(i+1);
+      return label+" "+c.rms_db+" дБFS"+(c.issues.length ? " — "+c.issues.join(", ") : "")+".";
+    });
+    const target = {left:"левый",right:"правый",both:"как в записи"}[result.channel];
     report.textContent = [
       result.full ? "Вся дорожка проверена." : "Проверено начало записи.",
       result.checked_s + " с · RMS " + result.rms_db + " дБFS · пик " + result.peak_db + " дБFS.",
+      ...channels,
+      options.channel === "auto" ? "Автовыбор — "+target+"." : "",
+      result.reduction_db ? "Шумоподавление до "+result.reduction_db+" дБ." : "",
       ...result.notes, options.profile === "auto" ? "Выбран профиль «" + title + "»." : "",
       applied || "Фильтры отключены."
     ].filter(Boolean).join(" ");

@@ -51,7 +51,7 @@ def installation() -> str:
                 or file.hash.mode != "sha256"
             ):
                 continue
-            digest = _digest(Path(package.locate_file(file)))
+            digest = _digest(Path(str(package.locate_file(file))))
             if base64.urlsafe_b64encode(digest).decode().rstrip("=") != file.hash.value:
                 return "invalid"
             verified += 1
