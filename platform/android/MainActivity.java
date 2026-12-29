@@ -27,6 +27,9 @@ public final class MainActivity extends Activity implements Transport.Listener {
     private Models.Model model,choice;
     private Transport transport;
     private boolean busy,catalog,dark,dirty;
+    private File exportDraft;
+    private int pendingExport;
+    private boolean stateSaved;
     private Models.Model damaged;
     private Models.Model tinyChoice=TinyCatalog.LANGUAGES[0];
     private Button language;
@@ -104,7 +107,46 @@ public final class MainActivity extends Activity implements Transport.Listener {
             if(store.installed(item)) { choice=item;break; }
         }
         if(choice!=null&&choice.language!=null) tinyChoice=choice;
+        File voice=null;
+        if(state!=null) {
+            voice=cacheFile(state.getString("voice"),"voice-",".m4a");
+            pendingExport=state.getInt("export");
+            exportDraft=cacheFile(state.getString("draft"),"export-",".txt");
+            if(exportDraft!=null) try {
+                text=new String(Files.readAllBytes(exportDraft.toPath()),java.nio.charset.StandardCharsets.UTF_8);
+                dirty=state.getBoolean("dirty");
+            } catch(IOException e) { message="Не удалось восстановить текст."; }
+        }
         build();
+        if(voice!=null) transport.restore(voice,state.getBoolean("unsaved"));
+        // Expire only this app's abandoned snapshots. Keep the restored session.
+        File[] cache=getCacheDir().listFiles();
+        if(cache!=null) for(File file:cache) {
+            if(file.equals(voice)||file.equals(exportDraft)) continue;
+            if(file.getName().matches("(voice-[a-zA-Z0-9_-]+[.]m4a|export-[a-zA-Z0-9_-]+[.]txt)") &&
+                System.currentTimeMillis()-file.lastModified()>86400000L) file.delete();
+        }
+    }
+    private File cacheFile(String name,String prefix,String suffix) {
+        if(name==null || !name.startsWith(prefix) || !name.endsWith(suffix) ||
+            !name.equals(new File(name).getName())) return null;
+        File file=new File(getCacheDir(),name);
+        return file.isFile() && file.length()>0 ? file : null;
+    }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        if(transport.recording()) transport.stop();
+        state.putString("voice",transport.localName());
+        state.putBoolean("unsaved",transport.unsaved);
+        state.putInt("export",pendingExport);
+        state.putBoolean("dirty",dirty);
+        if(exportDraft!=null) state.putString("draft",exportDraft.getName());
+        stateSaved=true;
+        super.onSaveInstanceState(state);
+    }
+    private void endExport() {
+        pendingExport=0;
+        if(exportDraft!=null) exportDraft.delete();
+        exportDraft=null;
     }
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
@@ -356,6 +398,23 @@ public final class MainActivity extends Activity implements Transport.Listener {
     private void choose(int code) {
         transport.pause();
         boolean writing=code==SAVE||code==EXPORT;
+        if(writing) {
+            if(code==SAVE && text.isEmpty() || code==EXPORT && !transport.localRecording()) {
+                onState("Нет данных для сохранения.");
+                return;
+            }
+            // Only stage text during an explicit export. Never send text via the saved-state Bundle.
+            endExport();
+            pendingExport=code;
+            if(!text.isEmpty()) try {
+                exportDraft=File.createTempFile("export-",".txt",getCacheDir());
+                Files.write(exportDraft.toPath(),text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch(IOException e) {
+                endExport();
+                onState("Недостаточно места для сохранения текста.");
+                return;
+            }
+        }
         Intent intent=new Intent(writing?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.putExtra(Intent.EXTRA_LOCAL_ONLY,true);
@@ -363,7 +422,7 @@ public final class MainActivity extends Activity implements Transport.Listener {
         if(code==IMPORT) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         if(writing) intent.putExtra(Intent.EXTRA_TITLE,code==SAVE?"Расшифровка.txt":"Запись.m4a");
         try { startActivityForResult(intent,code); }
-        catch(ActivityNotFoundException e) { onState("Нет системного приложения для выбора файлов."); }
+        catch(ActivityNotFoundException e) { if(writing) endExport(); onState("Нет системного приложения для выбора файлов."); }
     }
     private byte[] graph() throws IOException {
         try(InputStream input=getAssets().open("gigaam_v4.onnx")) {
@@ -476,6 +535,11 @@ public final class MainActivity extends Activity implements Transport.Listener {
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
+        if(code==SAVE || code==EXPORT) {
+            boolean valid=pendingExport==code;
+            endExport();
+            if(!valid) { onState("Сеанс завершён. Выберите запись заново."); return; }
+        }
         if(result!=RESULT_OK || data==null) return;
         Uri uri=data.getData();
         if(code==IMPORT) {
@@ -500,19 +564,30 @@ public final class MainActivity extends Activity implements Transport.Listener {
             transport.open(uri);
         } else if(code==SAVE||code==EXPORT) {
             String content=text;
-            Uri recording=transport.clip;
+            File source=cacheFile(transport.localName(),"voice-",".m4a");
+            if((code==SAVE && content.isEmpty()) || (code==EXPORT && source==null)) {
+                onState("Материал недоступен. Файл не записан.");
+                return;
+            }
             submit("Сохраняем…","Не удалось записать файл.",()->{
-                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
-                    if(code==SAVE) out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    else try(InputStream in=getContentResolver().openInputStream(recording)) {
-                        byte[] buf=new byte[65536];
-                        for(int n;(n=in.read(buf))!=-1;) {
+                byte[] buf=new byte[65536];
+                try(InputStream in=code==SAVE
+                    ? new ByteArrayInputStream(content.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                    : new FileInputStream(source)) {
+                    int n=in.read(buf);
+                    if(n<=0 || cancelled) throw new InterruptedIOException();
+                    try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
+                        if(out==null) throw new IOException();
+                        do {
                             if(cancelled) throw new InterruptedIOException();
                             out.write(buf,0,n);
-                        }
+                        } while((n=in.read(buf))!=-1);
                     }
                 }
-                runOnUiThread(()->{ if(code==SAVE) dirty=false;else transport.unsaved=false; });
+                runOnUiThread(()->{
+                    if(cancelled || isDestroyed()) return;
+                    if(code==SAVE) dirty=false;else transport.unsaved=false;
+                });
                 return code==SAVE?"Текст сохранён":"Запись сохранена";
             });
         }
@@ -525,6 +600,7 @@ public final class MainActivity extends Activity implements Transport.Listener {
     }
     @Override protected void onResume() {
         super.onResume();
+        stateSaved=false;
         foreground=true;
         relief.setForegroundActive(true);
     }
@@ -541,7 +617,9 @@ public final class MainActivity extends Activity implements Transport.Listener {
     @Override protected void onDestroy() {
         interrupt();
         worker.shutdownNow();
-        transport.clear();
+        boolean preserve=stateSaved && !isFinishing();
+        transport.release(preserve);
+        if(!preserve) endExport();
         super.onDestroy();
     }
 }

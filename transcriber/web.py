@@ -21,9 +21,10 @@ import fastapi
 import uvicorn
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__, audio, catalog, markdown
+from . import __version__, audio, catalog, diarize, markdown
 from .config import Settings
 from .documents import FORMATS, Document, Replacement
 from .engine import Engine
@@ -181,8 +182,6 @@ def create_app(
                     for vad in target.vad_options if extra_vad else (target.vad,):
                         catalog.ensure_detector(target, vad, report)
                     if speakers:
-                        from . import diarize
-
                         stage("Разделение говорящих")
                         diarize.ensure_models(target)
                     if not activate:
@@ -333,6 +332,7 @@ def create_app(
     @app.get("/api/health")
     def health() -> dict[str, object]:
         """Состояние сервера: модель, детекторы речи, лимит размера."""
+        speaker_files = diarize.model_status(settings)
         return {
             "status": "ok",
             "offline": settings.offline or settings.private or catalog.downloads_disabled(),
@@ -361,18 +361,16 @@ def create_app(
                         "label": markdown.vad_label(vad_id),
                         "installed": catalog.detector_ready(settings, vad_id),
                         "bytes": catalog.detector_size(vad_id),
+                        "files": catalog.detector_files(vad_id),
                     }
                     for vad_id in settings.vad_options
                 ],
             },
             "speakers": {
                 "default": settings.speakers,
-                "installed": all(
-                    (settings.diarization_dir / name).is_file()
-                    for name in ("segmentation.onnx", "embedding.onnx")
-                ),
+                **speaker_files,
                 "max": settings.max_speakers,
-                "ready": bool(getattr(engine, "diarization_ready", False)),
+                "ready": bool(speaker_files["installed"] and getattr(engine, "diarization_ready", False)),
             },
             "max_upload_bytes": settings.max_upload_bytes,
             "max_pcm_bytes": settings.max_pcm_bytes,
@@ -571,6 +569,9 @@ def create_app(
         try:
             document = Document.model_validate_json(await _json_body(request, 32 * 1024**2))
             data = await asyncio.to_thread(document.export, fmt)
+        except ValidationError as exc:
+            location = ".".join(map(str, exc.errors(include_input=False)[0]["loc"]))
+            raise fastapi.HTTPException(400, f"Проверьте поле {location or 'документа'}") from exc
         except ValueError as exc:
             raise fastapi.HTTPException(400, "Проверьте текст и метки времени") from exc
         return fastapi.Response(data, media_type="application/octet-stream")

@@ -54,6 +54,18 @@ final class Transport {
         position=duration=0;
         mark=-1;
     }
+    String localName() {
+        return localRecording()?temporary.getName():null;
+    }
+    void restore(File source,boolean pending) {
+        temporary=source;
+        unsaved=pending;
+        open(Uri.fromFile(source));
+    }
+    void release(boolean preserve) {
+        if(preserve) temporary=null;
+        clear();
+    }
     void record() {
         clear();
         try {

@@ -185,6 +185,10 @@ def detector_size(vad: str) -> int:
     return sum(int(size) for size, _ in _RELEASES[vad]["files"].values())
 
 
+def detector_files(vad: str) -> list[str]:
+    return [f"{_RELEASES[vad]['directory']}/{name}" for name in _RELEASES[vad]["files"]]
+
+
 def detector_ready(settings: Settings, vad: str) -> bool:
     folder = detector_dir(settings, vad)
     return all(

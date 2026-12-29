@@ -18,11 +18,13 @@ import tempfile
 import threading
 import urllib.request
 from bisect import bisect_left, bisect_right
+from functools import lru_cache
 from itertools import accumulate
 from typing import Any
 
 import numpy as np
 
+from .catalog import downloads_disabled
 from .config import Settings
 from .paragraphs import Segment, Word, word_text
 
@@ -98,6 +100,30 @@ def _verify_hash(path: pathlib.Path, expected: str, name: str) -> None:
         raise DiarizationError(msg)
 
 
+@lru_cache(maxsize=16)
+def _catalog_digest(path: pathlib.Path, fingerprint: tuple[int, ...]) -> str:
+    # Health polls share this result. Activation always reads the file again.
+    return _sha256_of(path)
+
+
+def model_status(settings: Settings) -> dict[str, object]:
+    missing: list[str] = []
+    damaged: list[str] = []
+    for name, digest in (("segmentation.onnx", _SEGMENTATION_SHA256),
+                         ("embedding.onnx", _EMBEDDING_SHA256)):
+        path = settings.diarization_dir / name
+        try:
+            st = path.stat()
+            key = (st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns)
+            if not path.is_file() or _catalog_digest(path, key) != digest:
+                damaged.append(name)
+        except FileNotFoundError:
+            missing.append(name)
+        except OSError:
+            damaged.append(name)
+    return {"installed": not (missing or damaged), "missing": missing, "damaged": damaged}
+
+
 def ensure_models(settings: Settings) -> tuple[pathlib.Path, pathlib.Path]:
     """Вернуть пути к весам, при необходимости скачать и проверить их.
 
@@ -108,24 +134,20 @@ def ensure_models(settings: Settings) -> tuple[pathlib.Path, pathlib.Path]:
     directory = pathlib.Path(settings.diarization_dir)
     seg_path = directory / "segmentation.onnx"
     emb_path = directory / "embedding.onnx"
-    for path, digest in ((seg_path, _SEGMENTATION_SHA256), (emb_path, _EMBEDDING_SHA256)):
-        if path.is_file() and _sha256_of(path) != digest:
-            raise DiarizationError(f"Файл модели поврежден: {path}. Удалите его и повторите.")
-    if seg_path.is_file() and emb_path.is_file():
+    seg_ok = seg_path.is_file() and _sha256_of(seg_path) == _SEGMENTATION_SHA256
+    emb_ok = emb_path.is_file() and _sha256_of(emb_path) == _EMBEDDING_SHA256
+    if seg_ok and emb_ok:
         return seg_path, emb_path
-    if (
-        settings.offline
-        or os.environ.get("TRANSCRIBER_OFFLINE") == "1"
-        or os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "TRUE", "YES", "ON"}
-    ):
-        raise DiarizationError("Для офлайн-режима заранее загрузите модели разделения говорящих")
+    if settings.offline or settings.private or downloads_disabled():
+        invalid = [p.name for p, ok in ((seg_path, seg_ok), (emb_path, emb_ok)) if not ok]
+        raise DiarizationError("Отсутствуют или повреждены файлы разделения голосов: " + ", ".join(invalid))
     try:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         msg = f"Не удалось создать папку моделей разделения говорящих: {exc}"
         raise DiarizationError(msg) from exc
     with tempfile.TemporaryDirectory(dir=directory, prefix=".download-") as tmp:
-        if not seg_path.is_file():
+        if not seg_ok:
             archive = pathlib.Path(tmp) / "segmentation.tar.bz2"
             staged = pathlib.Path(tmp) / seg_path.name
             _download_to(_SEGMENTATION_URL, archive)
@@ -143,7 +165,7 @@ def ensure_models(settings: Settings) -> tuple[pathlib.Path, pathlib.Path]:
                 raise DiarizationError(f"Не удалось распаковать модель сегментации: {exc}") from exc
             _verify_hash(staged, _SEGMENTATION_SHA256, "сегментация")
             os.replace(staged, seg_path)
-        if not emb_path.is_file():
+        if not emb_ok:
             staged = pathlib.Path(tmp) / emb_path.name
             _download_to(_EMBEDDING_URL, staged)
             _verify_hash(staged, _EMBEDDING_SHA256, "эмбеддинги")

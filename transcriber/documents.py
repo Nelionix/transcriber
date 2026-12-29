@@ -6,7 +6,7 @@ import re
 import textwrap
 import zipfile
 from collections.abc import Iterator
-from typing import Self
+from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -51,6 +51,24 @@ class Document(BaseModel):
     title: str = Field(max_length=512)
     timestamps: bool = False
     paragraphs: list[Cue] = Field(max_length=100000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_job_result(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or not isinstance(data.get("paragraphs"), list):
+            return data
+        count = data.get("num_speakers", 2)
+        labels = type(count) is int and count > 1
+        paragraphs = []
+        for cue in data["paragraphs"]:
+            if isinstance(cue, dict) and "speaker" in cue:
+                value = cue["speaker"]
+                if value is None or type(value) is int:
+                    name = f"Говорящий {value}" if value else "Говорящий не определён"
+                    display = labels and (value is not None or "num_speakers" in data)
+                    cue = {**cue, "speaker": name if display else ""}
+            paragraphs.append(cue)
+        return {**data, "paragraphs": paragraphs}
 
     @classmethod
     def from_transcript(cls, result: Transcript) -> Self:

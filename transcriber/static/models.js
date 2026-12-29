@@ -131,7 +131,15 @@ function updateInstall() {
   const busy = requestingModel || health.busy;
   const addSpeakers = !health.speakers.installed && !offline;
   const addDetector = !tiny && extra && !extra.installed && !offline;
+  const damaged = health.speakers.damaged || [];
+  const missing = health.speakers.missing || [];
+  const speakerInfo = [
+    damaged.length ? "Повреждены: "+damaged.join(", ") : "",
+    offline && missing.length ? "Отсутствуют: "+missing.join(", ") : ""
+  ].filter(Boolean).join(". ");
   elements["speaker-option"].hidden = !addSpeakers;
+  elements["speaker-action"].textContent = damaged.length ? "Восстановить разделение голосов" : "Разделение голосов";
+  elements["speaker-files"].textContent = speakerInfo ? "Разделение голосов. "+speakerInfo+"." : "";
   elements["vad-option"].hidden = !addDetector;
   if (addDetector) {
     elements["extra-name"].textContent = extra.label;
@@ -140,15 +148,17 @@ function updateInstall() {
   installSpeakers.disabled = secondDetector.disabled = busy;
   const speakers = addSpeakers && installSpeakers.checked;
   const detector = addDetector && secondDetector.checked;
-  elements["required-vad"].textContent = main.installed || offline ? "" :
+  elements["required-vad"].textContent = main.installed ? "" : offline ?
+    "Для работы нужен "+main.label+". Проверьте в папке models: "+(main.files || []).join(", ")+".":
     "В загрузку входит "+main.label+" ("+fileSize(main.bytes)+").";
-  elements.dependencies.hidden = !addSpeakers && !addDetector && (main.installed || offline);
+  elements.dependencies.hidden = !addSpeakers && !addDetector && !speakerInfo && main.installed;
   const download = !variant.installed || !main.installed || speakers || detector;
   const back = active && !download;
   const bytes = (variant.installed?0:variant.bytes)+(main.installed?0:main.bytes)
     +(speakers?34274052:0)+(detector?extra.bytes:0);
   const unavailable = offline && download;
-  elements["choice-state"].textContent = unavailable ? "В офлайн-режиме выберите модель с диска." :
+  elements["choice-state"].textContent = unavailable ? (variant.installed ? "Нет обязательного детектора речи." :
+    "В офлайн-режиме выберите модель с диска.") :
     !download ? "" : "К загрузке около "+fileSize(bytes);
   installButton.textContent = busy ? "Подготовка…" : download ? "Скачать" : back ? "К расшифровке" : "Использовать";
   installButton.disabled = busy || unavailable;

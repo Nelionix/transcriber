@@ -250,7 +250,7 @@ def build(tmp):
     run(TOOLS / "zipalign", "-f", "-P", "16", "4", raw, aligned)
     if os.getenv("ANDROID_KEYSTORE"):
         key = Path(os.environ["ANDROID_KEYSTORE"])
-        apkfile = OUT / "Transcriber-2.0.2-arm64.apk"
+        apkfile = OUT / "Transcriber-2.0.3-arm64.apk"
     else:
         key = OUT / "debug.keystore"
         os.environ["KS_PASS"] = "android"
@@ -275,7 +275,7 @@ def build(tmp):
                 "-dname",
                 "CN=Android Debug,O=Android,C=US",
             )
-        apkfile = OUT / "Transcriber-2.0.2-arm64-debug.apk"
+        apkfile = OUT / "Transcriber-2.0.3-arm64-debug.apk"
     run(
         TOOLS / "apksigner",
         "sign",
