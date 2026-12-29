@@ -10,13 +10,20 @@ from ctypes import wintypes
 from dataclasses import replace
 from pathlib import Path
 
+from transcriber import __version__
+
 ROOT = Path(sys.executable).resolve().parent.parent
 URL = "http://127.0.0.1:7641"
 user = ctypes.windll.user32
 
+revision = (ROOT / "runtime/revision.txt").read_text(encoding="ascii").strip()
+title = f"Transcriber {__version__} · {revision[:12]}" + (
+    "-dirty" if revision.endswith("-dirty") else ""
+)
+
 
 def message(text, flags=0):
-    return user.MessageBoxW(None, text, "Transcriber 2.0.3", flags | 0x10000)
+    return user.MessageBoxW(None, text, title, flags | 0x10000)
 
 
 def start():
@@ -127,8 +134,8 @@ def start():
         message("Перезапустите Transcriber, чтобы применить сетевой режим.")
 
     def update():
-        if message("Открыть последний релиз на GitHub в браузере?", 36) == 6:
-            os.startfile("https://github.com/Nelionix/transcriber/releases/latest")
+        if message("Открыть список выпусков на GitHub в браузере?", 36) == 6:
+            os.startfile("https://github.com/Nelionix/transcriber/releases")
 
     def quit_app(icon):
         if (
@@ -167,7 +174,7 @@ def start():
     tray = Icon(
         "Transcriber",
         image,
-        "Transcriber 2.0.3",
+        title,
         Menu(
             MenuItem("Открыть · Ctrl+Alt+T", show, default=True),
             MenuItem("Модели · Ctrl+Alt+M", models),
@@ -177,7 +184,8 @@ def start():
                 else "Отключить сеть для моделей",
                 change,
             ),
-            MenuItem("Проверить обновления", update),
+            MenuItem("О программе", lambda: message(title)),
+            MenuItem("Все версии на GitHub", update),
             MenuItem("Выход", quit_app),
         ),
     )

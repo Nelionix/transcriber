@@ -6,13 +6,17 @@ import importlib.metadata
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
+from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent))
+from build_info import RELEASE, REVISION, ROOT, TITLE, VERSION, checksum, zip_entry
+
 OUT = Path(os.getenv("TRANSCRIBER_BUILD_DIR", ROOT / "dist"))
 SDK = Path(os.environ["ANDROID_HOME"])
 TOOLS = Path(os.getenv("ANDROID_BUILD_TOOLS", SDK / "build-tools/35.0.0"))
@@ -91,7 +95,10 @@ def tiny_catalog(tmp):
 def build_tiny(tmp):
     # Fetch only the dependency-free library sources, never the upstream model tree.
     root = tmp / "tinyasr"
-    clang = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+    clang = (
+        Path(os.environ["ANDROID_NDK_HOME"])
+        / "toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+    )
 
     def fetch(name):
         url = f"https://raw.githubusercontent.com/dkaraush/tinyasr/{TINY['runtime']}/{name}"
@@ -105,7 +112,10 @@ def build_tiny(tmp):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
             checksum.update(f"{name} {len(data)}\n".encode() + data)
-    if checksum.hexdigest() != "5e95aab46b80d286a467c2f96d3217e5299b2b2ae5cc30639fe7203028409291":
+    if (
+        checksum.hexdigest()
+        != "5e95aab46b80d286a467c2f96d3217e5299b2b2ae5cc30639fe7203028409291"
+    ):
         raise ValueError("Check pinned TinyASR sources")
     run(
         "rustc",
@@ -151,8 +161,31 @@ def build_tiny(tmp):
     )
 
 
+def check_config():
+    manifest = ElementTree.parse(HERE / "AndroidManifest.xml").getroot()
+    ns = "{http://schemas.android.com/apk/res/android}"
+    major, minor, patch = map(int, VERSION.split("."))
+    if manifest.get(ns + "versionName") != VERSION or manifest.get(
+        ns + "versionCode"
+    ) != str(major * 10000 + minor * 100 + patch):
+        raise ValueError("AndroidManifest.xml does not match pyproject.toml")
+    key = os.getenv("ANDROID_KEYSTORE")
+    if RELEASE and (not key or not os.getenv("ANDROID_CERT_SHA256")):
+        raise ValueError(
+            "Release requires ANDROID_KEYSTORE, KS_PASS and ANDROID_CERT_SHA256"
+        )
+    if key and (not Path(key).is_file() or not os.getenv("KS_PASS")):
+        raise ValueError("Check ANDROID_KEYSTORE and KS_PASS")
+
+
 def build(tmp):
-    OUT.mkdir(exist_ok=True)
+    check_config()
+    OUT.mkdir(exist_ok=True, parents=True)
+    (tmp / "BuildInfo.java").write_text(
+        "package io.github.nelionix.transcriber;\n"
+        f'final class BuildInfo {{ static final String TITLE = "{TITLE}"; }}\n',
+        "utf-8",
+    )
     get(
         tmp / "ort.aar",
         "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar",
@@ -223,6 +256,7 @@ def build(tmp):
         tmp / "classes",
         *sorted(HERE.glob("*.java")),
         tiny_catalog(tmp),
+        tmp / "BuildInfo.java",
     )
     run(
         TOOLS / "d8",
@@ -233,24 +267,31 @@ def build(tmp):
         "--output",
         tmp,
         tmp / "classes.jar",
-        *(tmp / "classes").rglob("*.class"),
+        *sorted((tmp / "classes").rglob("*.class")),
     )
     with ZipFile(raw, "a", ZIP_DEFLATED) as apk:
-        apk.write(tmp / "classes.dex", "classes.dex")
-        apk.write(tmp / "tinyasr/LICENSE", "assets/TinyASR-LICENSE")
-        apk.write(graph, "assets/gigaam_v4.onnx")
-        apk.write(ROOT / "LICENSE", "assets/LICENSE")
+
+        def add(source, name):
+            apk.writestr(zip_entry(name), Path(source).read_bytes())
+
+        add(tmp / "classes.dex", "classes.dex")
+        add(tmp / "tinyasr/LICENSE", "assets/TinyASR-LICENSE")
+        add(graph, "assets/gigaam_v4.onnx")
+        add(ROOT / "LICENSE", "assets/LICENSE")
+        apk.writestr(zip_entry("assets/revision.txt"), REVISION + "\n")
         for name in ("ORT-LICENSE", "ORT-NOTICES"):
-            apk.write(tmp / name, "assets/" + name)
-        license_file = next(f for f in dist.files if f.name == "LICENSE" and "dist-info" in str(f))
-        apk.write(dist.locate_file(license_file), "assets/onnx-asr-LICENSE")
-        for lib in (tmp / "jni/arm64-v8a").glob("*.so"):
-            apk.write(lib, "lib/arm64-v8a/" + lib.name)
+            add(tmp / name, "assets/" + name)
+        license_file = next(
+            f for f in dist.files if f.name == "LICENSE" and "dist-info" in str(f)
+        )
+        add(dist.locate_file(license_file), "assets/onnx-asr-LICENSE")
+        for lib in sorted((tmp / "jni/arm64-v8a").glob("*.so")):
+            add(lib, "lib/arm64-v8a/" + lib.name)
     aligned = tmp / "aligned.apk"
     run(TOOLS / "zipalign", "-f", "-P", "16", "4", raw, aligned)
     if os.getenv("ANDROID_KEYSTORE"):
         key = Path(os.environ["ANDROID_KEYSTORE"])
-        apkfile = OUT / "Transcriber-2.0.3-arm64.apk"
+        apkfile = OUT / f"Transcriber-{VERSION}-arm64.apk"
     else:
         key = OUT / "debug.keystore"
         os.environ["KS_PASS"] = "android"
@@ -275,7 +316,7 @@ def build(tmp):
                 "-dname",
                 "CN=Android Debug,O=Android,C=US",
             )
-        apkfile = OUT / "Transcriber-2.0.3-arm64-debug.apk"
+        apkfile = OUT / f"Transcriber-{VERSION}-arm64-debug.apk"
     run(
         TOOLS / "apksigner",
         "sign",
@@ -284,11 +325,29 @@ def build(tmp):
         "--ks-pass",
         "env:KS_PASS",
         "--out",
-        apkfile,
+        tmp / "signed.apk",
         aligned,
     )
-    run(TOOLS / "apksigner", "verify", "--verbose", apkfile)
-    run(TOOLS / "aapt", "dump", "badging", apkfile)
+    signed = tmp / "signed.apk"
+    result = subprocess.check_output(
+        [TOOLS / "apksigner", "verify", "--verbose", "--print-certs", signed], text=True
+    )
+    print(result)
+    if RELEASE:
+        expected = os.environ["ANDROID_CERT_SHA256"].replace(":", "").strip().lower()
+        digests = [
+            line.split(": ", 1)[1].strip().lower()
+            for line in result.splitlines()
+            if " certificate SHA-256 digest: " in line
+        ]
+        if digests != [expected] or "CN=Android Debug" in result:
+            raise ValueError("Unexpected signing certificate or Android debug key")
+    run(TOOLS / "aapt", "dump", "badging", signed)
+    with tempfile.TemporaryDirectory(dir=OUT) as staging:
+        staged = Path(staging) / apkfile.name
+        staged.write_bytes(signed.read_bytes())
+        staged.replace(apkfile)
+    checksum(apkfile)
     print(apkfile)
 
 

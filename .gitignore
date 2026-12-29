@@ -25,6 +25,8 @@
 *.keystore
 *.jks
 *.pfx
+*.p12
+*.key
 
 # Local environment and build output
 .env

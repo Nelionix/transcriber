@@ -217,6 +217,7 @@ public final class MainActivity extends Activity implements Transport.Listener {
             open=null;
             save=action(layout,"Импортировать с устройства",false,v->choose(IMPORT));
             appearance();
+            label(BuildInfo.TITLE,13,muted);
         } else {
             saveAudio=action(layout,"Сохранить M4A",false,v->choose(EXPORT));
             save=action(layout,"Сохранить текст",false,v->choose(SAVE));

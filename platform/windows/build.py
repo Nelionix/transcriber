@@ -1,38 +1,118 @@
 """Cross-build the Windows x64 runtime using the locked dependency graph and NSIS."""
 
 import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import tomllib
 import urllib.request
+from email.parser import BytesParser
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent))
+from build_info import RELEASE, REVISION, ROOT, VERSION, checksum, zip_entry
+
 OUT = Path(os.getenv("TRANSCRIBER_BUILD_DIR", ROOT / "dist"))
 CACHE = Path(os.getenv("TRANSCRIBER_SDK_CACHE", OUT / "downloads"))
-NAME = "Transcriber-2.0.3"
+NAME = f"Transcriber-{VERSION}"
 
 
 def download(name, url, sha):
     CACHE.mkdir(exist_ok=True, parents=True)
     file = CACHE / name
-    if not file.exists():
-        with (
-            urllib.request.urlopen(url, timeout=120) as source,
-            file.open("xb") as target,
-        ):
-            shutil.copyfileobj(source, target)
-    with file.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
-            raise ValueError(f"Check the pinned version and SHA-256 of {file}")
+
+    def verified(path):
+        if not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == sha
+
+    if not verified(file):
+        with tempfile.TemporaryDirectory(dir=CACHE) as stage:
+            partial = Path(stage) / name
+            with (
+                urllib.request.urlopen(url, timeout=120) as source,
+                partial.open("xb") as target,
+            ):
+                shutil.copyfileobj(source, target)
+            if not verified(partial):
+                raise ValueError(f"Check the pinned version and SHA-256 of {file}")
+            partial.replace(file)
     return ZipFile(file)
 
 
+def signing_identity():
+    thumbprint = os.getenv("WINDOWS_CERT_SHA1", "").replace(" ", "")
+    if RELEASE or thumbprint:
+        if not re.fullmatch(r"[a-fA-F0-9]{40}", thumbprint) or not shutil.which(
+            "signtool"
+        ):
+            raise ValueError(
+                "Signing requires WINDOWS_CERT_SHA1 and Windows SDK signtool"
+            )
+    return thumbprint
+
+
+def sign(file, identity):
+    if identity:
+        subprocess.run(
+            [
+                "signtool",
+                "sign",
+                "/sha1",
+                identity,
+                "/fd",
+                "SHA256",
+                "/tr",
+                "http://timestamp.digicert.com",
+                "/td",
+                "SHA256",
+                file,
+            ],
+            check=True,
+        )
+        subprocess.run(["signtool", "verify", "/pa", file], check=True)
+
+
+def inventory(archive):
+    def normalize(name):
+        return re.sub(r"[-_.]+", "-", name).lower()
+
+    lock = tomllib.loads((ROOT / "uv.lock").read_text("utf-8"))
+    locked = {(normalize(p["name"]), p["version"]) for p in lock["package"]}
+    packages = {}
+    for entry in archive.namelist():
+        if entry.endswith(".dist-info/METADATA"):
+            metadata = BytesParser().parsebytes(archive.read(entry), headersonly=True)
+            name, version = normalize(metadata["Name"]), metadata["Version"]
+            if (name, version) not in locked or name in packages:
+                raise ValueError(
+                    f"Unexpected package in Portable ZIP: {name} {version}"
+                )
+            packages[name] = version
+    if (
+        not {"transcriber", "pystray", "pillow", "six", "onnxruntime"}
+        <= packages.keys()
+    ):
+        raise ValueError("Incomplete Windows runtime")
+    return {
+        "version": VERSION,
+        "revision": REVISION,
+        "python": "3.12.10",
+        "ffmpeg": "9.1-essentials",
+        "packages": packages,
+    }
+
+
 def build(tmp):
-    OUT.mkdir(exist_ok=True)
+    identity = signing_identity()
+    OUT.mkdir(exist_ok=True, parents=True)
     app = tmp / "app"
     runtime = app / "runtime"
     packages = runtime / "packages"
@@ -69,6 +149,8 @@ def build(tmp):
         "export",
         "--locked",
         "--no-dev",
+        "--group",
+        "windows",
         "--no-emit-project",
         "--no-header",
         "--quiet",
@@ -88,8 +170,7 @@ def build(tmp):
         "3.12",
     ]
     run(*install, "--require-hashes", "-r", tmp / "requirements.txt")
-    run(*install, "pystray==0.19.5", "pillow==13.0.0", "six==1.17.0")
-    run("uv", "build", "--wheel", "--out-dir", tmp)
+    run("uv", "build", "--no-sources", "--wheel", "--out-dir", tmp)
     with ZipFile(next(tmp.glob("transcriber-*.whl"))) as wheel:
         wheel.extractall(packages)
     # Windows entry points from a cross-build are not relocatable. Use python -m.
@@ -98,19 +179,35 @@ def build(tmp):
             shutil.rmtree(packages / folder)
     shutil.copy(HERE / "desktop.py", runtime)
     shutil.copy(ROOT / "LICENSE", app)
+    (runtime / "revision.txt").write_text(REVISION + "\n", encoding="ascii")
+    switch = "/" if os.name == "nt" else "-"
+    flags = [switch + "V2", switch + "DVERSION=" + VERSION]
+    if identity:
+        flags.append(switch + "DCERT=" + identity)
     for script in ("launcher", "setup"):
         shutil.copy(HERE / (script + ".nsi"), tmp)
-        subprocess.run(["makensis", "-V2", script + ".nsi"], cwd=tmp, check=True)
+        subprocess.run(["makensis", *flags, script + ".nsi"], cwd=tmp, check=True)
         if script == "launcher":
+            sign(tmp / "Transcriber.exe", identity)
             shutil.move(tmp / "Transcriber.exe", app)
-    setup = NAME + "-Setup-x64.exe"
-    shutil.copy(tmp / setup, OUT / setup)
-    with ZipFile(
-        OUT / (NAME + "-Portable-x64.zip"), "w", ZIP_DEFLATED, compresslevel=5
-    ) as archive:
+    setup = tmp / (NAME + "-Setup-x64.exe")
+    sign(setup, identity)
+    portable = tmp / (NAME + "-Portable-x64.zip")
+    with ZipFile(portable, "w", ZIP_DEFLATED) as archive:
         for file in sorted(app.rglob("*")):
             if file.is_file():
-                archive.write(file, Path("Transcriber") / file.relative_to(app))
+                entry = zip_entry(Path("Transcriber") / file.relative_to(app))
+                with file.open("rb") as source, archive.open(entry, "w") as target:
+                    shutil.copyfileobj(source, target)
+    with ZipFile(portable) as archive:
+        manifest = inventory(archive)
+    components = tmp / (NAME + "-Components-x64.json")
+    components.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", "utf-8"
+    )
+    for artifact in (setup, portable, components):
+        shutil.copyfile(artifact, OUT / artifact.name)
+        checksum(OUT / artifact.name)
 
 
 if __name__ == "__main__":
