@@ -192,6 +192,13 @@
             <label>Фон «Рельеф» <input type="checkbox" role="switch" id="relief-enabled" checked autocomplete="off"></label>
           </div>
           <button id="transcribe-btn" class="primary" disabled>Расшифровать</button>
+          <details id="diagnostics">
+            <summary>Проверка установки</summary>
+            <p class="hint">Проверить программу и выбранные модели без сети. Аудио, текст и пути к файлам в отчёт не входят.</p>
+            <button id="run-doctor" class="text-action">Проверить файлы</button>
+            <p id="doctor-status" class="hint" role="status"></p>
+            <button id="save-doctor" hidden>Скачать отчёт JSON</button>
+          </details>
         </section>
       </div>
     </section>

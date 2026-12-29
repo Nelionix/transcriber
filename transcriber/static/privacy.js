@@ -55,3 +55,24 @@ ui["apply-mask"].onclick = () => {
   documentChanged();
   setStatus("Проверьте копию перед отправкой. Исходное задание осталось в истории.");
 };
+
+
+ui["run-doctor"].onclick = async () => {
+  const button = ui["run-doctor"], save = ui["save-doctor"], status = ui["doctor-status"];
+  button.disabled = true;
+  save.hidden = true;
+  status.textContent = "Проверяем файлы и контрольные суммы…";
+  try {
+    const report = await (await postJSON("/api/doctor", {})).json();
+    const names = {installation:"Программа", ffmpeg:"FFmpeg", ffprobe:"ffprobe",
+      weights:"Модель", detector:"Детектор речи", speakers:"Разделение голосов"};
+    const messages = {source:"исходники без эталона", optional:"не установлено, необязательно",
+      missing:"не найден", invalid:"ошибка проверки", missing_or_invalid:"проверьте файлы в каталоге"};
+    const notes = Object.entries(report.checks).filter(([,v]) => v !== "ok")
+      .map(([k,v]) => names[k]+" — "+messages[v]+".");
+    status.textContent = [report.ok ? "Проверка завершена." : "Обнаружены проблемы.", ...notes].join(" ");
+    save.onclick = () => saveBlob(JSON.stringify(report, null, 2), "transcriber-check.json");
+    save.hidden = false;
+  } catch (error) { status.textContent = error.message; }
+  finally { button.disabled = false; }
+};

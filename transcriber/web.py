@@ -378,6 +378,19 @@ def create_app(
             "version": __version__,
         }
 
+    @app.post("/api/doctor")
+    def doctor() -> dict:
+        from .diagnostics import report
+
+        if not gate.acquire(blocking=False):
+            raise fastapi.HTTPException(409, "Дождитесь завершения операции.")
+        try:
+            if manager.busy:
+                raise fastapi.HTTPException(409, "Дождитесь завершения расшифровки.")
+            return report(settings)
+        finally:
+            gate.release()
+
     @app.get("/api/models")
     def list_models() -> list[dict[str, object]]:
         return [

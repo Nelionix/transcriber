@@ -83,6 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command")
 
+    doctor = subparsers.add_parser("doctor", help="Проверить установку и модели локально, вывести отчёт JSON")
+    doctor.add_argument("--model", choices=catalog.MODELS, metavar="MODEL")
+    _add_precision(doctor)
     serve = subparsers.add_parser("serve", help="Запустить веб-интерфейс")
     _add_common_model_args(serve)
     serve.add_argument("--idle-minutes", type=_positive_int, help="Выгружать модели после простоя")
@@ -295,6 +298,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if argv_list[0] not in (
         "files",
         "diagnose",
+        "doctor",
         "ai",
         "benchmark",
         "watch",
@@ -339,6 +343,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.track > 128:
             parser.error("--track должен быть от 1 до 128")
         args.sound = Sound.model_validate({key: getattr(args, key) for key in Sound.model_fields})
+    if args.command == "doctor":
+        from .diagnostics import report
+
+        last = catalog.last_working(Settings(offline=True))
+        model_id = args.model or last.model
+        precision = args.precision or (
+            catalog.MODELS[model_id].precisions[0] if args.model else last.precision
+        )
+        try:
+            status = report(catalog.runtime_settings(last, model_id, precision))
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(json.dumps(status, ensure_ascii=False, indent=2))
+        return _EXIT_OK if status["ok"] else _EXIT_FAILED
     if args.command == "diagnose":
         from .audio import diagnose
 

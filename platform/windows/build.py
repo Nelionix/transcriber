@@ -180,6 +180,16 @@ def build(tmp):
     shutil.copy(HERE / "desktop.py", runtime)
     shutil.copy(ROOT / "LICENSE", app)
     (runtime / "revision.txt").write_text(REVISION + "\n", encoding="ascii")
+    manifest = {}
+    for path in sorted(runtime.rglob("*")):
+        if path.is_file():
+            with path.open("rb") as stream:
+                manifest[path.relative_to(runtime).as_posix()] = hashlib.file_digest(
+                    stream, "sha256"
+                ).hexdigest()
+    (runtime / "integrity.json").write_text(
+        json.dumps(manifest, sort_keys=True), "utf-8"
+    )
     switch = "/" if os.name == "nt" else "-"
     flags = [switch + "V2", switch + "DVERSION=" + VERSION]
     if identity:
