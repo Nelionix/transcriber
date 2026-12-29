@@ -70,7 +70,7 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "Installer exit code $($process.ExitCode)" }
           }
           Expand-Archive -Path (Get-Item dist/*-Portable-x64.zip).FullName -DestinationPath $env:RUNNER_TEMP
-          & "$env:RUNNER_TEMP\Transcriber\runtime\python.exe" -c "import transcriber.web, pystray, PIL, onnxruntime; print(transcriber.__version__)"
+          & "$env:RUNNER_TEMP\Transcriber\runtime\python.exe" -c "import transcriber.web, pystray, PIL, onnxruntime; from transcriber.diagnostics import installation; assert installation() == 'ok'"
           if ($LASTEXITCODE -ne 0) { throw 'Portable import failed' }
           $preview = Join-Path $env:RUNNER_TEMP 'preview.exe'
           Invoke-WebRequest 'https://github.com/Nelionix/transcriber/releases/download/v2.0.0/Transcriber-Relief-Preview-Setup-x64.exe' -OutFile $preview

@@ -1,5 +1,6 @@
 """Cross-build the Windows x64 runtime using the locked dependency graph and NSIS."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -56,6 +57,20 @@ def signing_identity():
             raise ValueError(
                 "Signing requires WINDOWS_CERT_SHA1 and Windows SDK signtool"
             )
+        # SignTool chooses from CurrentUser/My. Fail early for expired identities or missing keys.
+        subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$cert = Get-ChildItem Cert:\\CurrentUser\\My -CodeSigningCert -ErrorAction Stop | "
+                f"Where-Object Thumbprint -eq '{thumbprint}'; "
+                "if (!$cert.HasPrivateKey -or $cert.NotAfter -le (Get-Date) -or "
+                "$cert.NotBefore -gt (Get-Date)) { exit 1 }",
+            ],
+            check=True,
+        )
     return thumbprint
 
 
@@ -221,5 +236,17 @@ def build(tmp):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check-signing",
+        action="store_true",
+        help="Validate release signing configuration and exit",
+    )
+    if parser.parse_args().check_signing:
+        if not RELEASE:
+            parser.error("Set TRANSCRIBER_RELEASE=1 for the release signing check")
+        signing_identity()
+        print("Release signing configuration checked")
+        sys.exit(0)
     with tempfile.TemporaryDirectory() as work:
         build(Path(work))

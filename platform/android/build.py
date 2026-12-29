@@ -1,6 +1,8 @@
 """Build for ARM64 with the command-line Android SDK. No model weights in the APK."""
 
 import concurrent.futures
+import datetime
+import argparse
 import hashlib
 import importlib.metadata
 import json
@@ -161,6 +163,41 @@ def build_tiny(tmp):
     )
 
 
+def certificate_check(key):
+    """Reject a wrong or expired release identity before downloading build inputs."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+
+    alias = os.getenv("ANDROID_KEY_ALIAS")
+    command = [
+        "keytool",
+        "-list",
+        "-rfc",
+        "-keystore",
+        key,
+        "-storepass:env",
+        "KS_PASS",
+    ]
+    if alias:
+        command.extend(["-alias", alias])
+    output = subprocess.check_output(command, stdin=subprocess.DEVNULL)
+    start = output.find(b"-----BEGIN CERTIFICATE-----")
+    end = b"-----END CERTIFICATE-----"
+    if start < 0 or end not in output:
+        raise ValueError("No Android signing certificate")
+    if not alias and output.count(end) != 1:
+        raise ValueError("Select the signing key with ANDROID_KEY_ALIAS")
+    cert = x509.load_pem_x509_certificate(output[start : output.index(end) + len(end)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if not cert.not_valid_before_utc <= now <= cert.not_valid_after_utc:
+        raise ValueError("Android signing certificate is not valid at this date")
+    if "CN=Android Debug" in cert.subject.rfc4514_string():
+        raise ValueError("Android debug key cannot sign a release")
+    expected = os.environ["ANDROID_CERT_SHA256"].replace(":", "").strip().lower()
+    if cert.fingerprint(hashes.SHA256()).hex() != expected:
+        raise ValueError("Unexpected Android signing certificate")
+
+
 def check_config():
     manifest = ElementTree.parse(HERE / "AndroidManifest.xml").getroot()
     ns = "{http://schemas.android.com/apk/res/android}"
@@ -176,6 +213,8 @@ def check_config():
         )
     if key and (not Path(key).is_file() or not os.getenv("KS_PASS")):
         raise ValueError("Check ANDROID_KEYSTORE and KS_PASS")
+    if RELEASE:
+        certificate_check(key)
 
 
 def build(tmp):
@@ -324,6 +363,16 @@ def build(tmp):
         key,
         "--ks-pass",
         "env:KS_PASS",
+        *(
+            ["--ks-key-alias", os.environ["ANDROID_KEY_ALIAS"]]
+            if os.getenv("ANDROID_KEYSTORE") and os.getenv("ANDROID_KEY_ALIAS")
+            else []
+        ),
+        *(
+            ["--key-pass", "env:ANDROID_KEY_PASS"]
+            if os.getenv("ANDROID_KEYSTORE") and os.getenv("ANDROID_KEY_PASS")
+            else []
+        ),
         "--out",
         tmp / "signed.apk",
         aligned,
@@ -352,5 +401,17 @@ def build(tmp):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check-signing",
+        action="store_true",
+        help="Validate release signing configuration and exit",
+    )
+    if parser.parse_args().check_signing:
+        if not RELEASE:
+            parser.error("Set TRANSCRIBER_RELEASE=1 for the release signing check")
+        check_config()
+        print("Release signing configuration checked")
+        sys.exit(0)
     with tempfile.TemporaryDirectory() as work:
         build(Path(work))
